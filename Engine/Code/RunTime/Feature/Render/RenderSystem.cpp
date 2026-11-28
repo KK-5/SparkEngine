@@ -1,5 +1,7 @@
 #include "RenderSystem.h"
 
+#include <EASTL/optional.h>
+
 #include <ECS/Tag.h>
 #include <ECS/WorldContext.h>
 #include <Log/ILogSystem.h>
@@ -24,6 +26,7 @@
 
 #include <RHI/Command/DrawArguments.h>
 
+#include <Feature/AntiAliasing/Components.h>
 #include <Feature/DepthPre/DepthPrePass.h>
 #include <Feature/GBuffer/GBufferPass.h>
 #include <Feature/HZB/HZBPass.h>
@@ -52,6 +55,36 @@
 
 namespace Spark::Render
 {
+    namespace
+    {
+        struct RenderFrameSettings
+        {
+            ViewportRenderSettings m_viewport;
+            eastl::optional<AntiAliasing::AntiAliasingSettings> m_antiAliasing;
+        };
+
+        RenderFrameSettings FetchRenderSettings(const WorldContext* world)
+        {
+            RenderFrameSettings settings;
+            if (!world)
+            {
+                return settings;
+            }
+
+            for (auto [entity, viewport] : world->GetView<ViewportRenderSettings>(ExcludeDeadTag).each())
+            {
+                settings.m_viewport = viewport;
+                break;
+            }
+            for (auto [entity, antiAliasing] : world->GetView<AntiAliasing::AntiAliasingSettings>(ExcludeDeadTag).each())
+            {
+                settings.m_antiAliasing = antiAliasing;
+                break;
+            }
+            return settings;
+        }
+    }
+
     bool RenderSystem::InitRHIData()
     {
         auto rhi = Service<RHI::RHIInterface>::Get();
@@ -372,20 +405,13 @@ namespace Spark::Render
         // SceneColor and Tonemap, which reads its input pixel for pixel.
         const Math::Vector2Int renderSize = outputSize;
 
-        // Snapshot the request before building views. The editor draws later, in UIPass.
-        ViewportRenderSettings viewportSettings;
-        if (const auto* world = WorldExecuteContext::Current())
-        {
-            for (auto [entity, settings] : world->GetView<ViewportRenderSettings>(ExcludeDeadTag).each())
-            {
-                viewportSettings = settings;
-                break;
-            }
-        }
+        // Snapshot the settings before building views. The editor draws later, in UIPass.
+        const RenderFrameSettings settings = FetchRenderSettings(WorldExecuteContext::Current());
 
         // Produce this frame's views, then encode all of them in one place. A view created
         // just now still gets picked up by CompileShaderInputs later in this same frame.
-        m_cameraViewSystem.Update(renderSize, outputOrigin, outputSize, swapChainSize, viewportSettings, time);
+        m_cameraViewSystem.Update(renderSize, outputOrigin, outputSize, swapChainSize, settings.m_viewport,
+            settings.m_antiAliasing ? &*settings.m_antiAliasing : nullptr, time);
         // After the camera views: a directional light's ortho box follows the main view.
         m_shadowViewSystem.Update();
         // After the tiles are granted, before SceneBindingSystem marshals the slot it hands

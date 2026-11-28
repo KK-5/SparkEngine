@@ -13,6 +13,7 @@ add_executable(${TARGET_NAME}
     UI/Private/MaterialUI.cpp
     UI/Private/MaterialSlot.cpp
     UI/Private/MaterialWindow.cpp
+    UI/Private/ProjectSettingsPanel.cpp
     UI/Private/FileDialog.cpp
     UI/Private/Toolbar.cpp
     UI/Private/WelcomeScreen.cpp

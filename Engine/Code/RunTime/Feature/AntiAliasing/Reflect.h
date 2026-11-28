@@ -31,7 +31,7 @@ namespace Spark::AntiAliasing
                 .Custom<Spark::FloatElement>(1.0f, 1024.0f, 1.0f)
                 .Traits(MetaFieldTraits::Serializable)
             .Data<&TemporalAAComponent::m_depthRejectionBias>("Depth Rejection Bias (Far Fraction)")
-                .Custom<Spark::FloatElement>(0.0f, 0.01f, 0.00001f)
+                .Custom<Spark::FloatElement>(0.0f, 0.01f, 0.00001f, "%.5f")
                 .Traits(MetaFieldTraits::Serializable)
             .Data<&TemporalAAComponent::m_jitterSamples>("Jitter Samples")
                 .Custom<Spark::EnumElement>()

@@ -13,11 +13,11 @@ namespace Editor
     class MenuBar final
     {
     public:
-        void Draw(WindowChrome& chrome);
+        void Draw(WindowChrome& chrome, bool& projectSettingsOpen);
 
     private:
         void DrawBrand(float top, float height);
-        void DrawMenus();
+        void DrawMenus(bool& projectSettingsOpen);
 
         void OpenScene();
         void SaveScene(bool askForPath);

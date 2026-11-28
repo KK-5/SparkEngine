@@ -221,6 +221,7 @@ namespace Spark::Render
                                   const Math::Vector2Int& outputOrigin, const Math::Vector2Int& outputSize,
                                   const Math::Vector2Int& outputBufferSize,
                                   const ViewportRenderSettings& viewportSettings,
+                                  const AntiAliasing::AntiAliasingSettings* antiAliasingSettings,
                                   const FrameTime& time)
     {
         auto* world  = WorldExecuteContext::Current();
@@ -248,6 +249,10 @@ namespace Spark::Render
                 *world, "Screen Space Reflection", m_screenSpaceReflectionTieLogged);
         const Tonemap::TonemapComponent* volumeTonemap =
             FindVolumeSettings<Tonemap::TonemapComponent>(*world, "Tonemap", m_tonemapTieLogged);
+        const auto* globalTAA = (antiAliasingSettings
+            && antiAliasingSettings->m_method == AntiAliasing::AntiAliasingSettings::Method::TAA)
+            ? &antiAliasingSettings->m_temporalAA
+            : nullptr;
 
         world->GetView<Camera::CameraComponent, Camera::CameraViewMatrix>(Exclude<DeadTag>).each(
             [&](Entity e, const Camera::CameraComponent& camera, const Camera::CameraViewMatrix& mats)
@@ -279,7 +284,9 @@ namespace Spark::Render
             view.m_jitter      = Math::Vector2(0.0f, 0.0f);
 
             // Jitter only pays off with something accumulating it.
-            if (const auto* taa = world->TryGet<AntiAliasing::TemporalAAComponent>(e))
+            // A global override can explicitly disable TAA for every camera.
+            const auto* taa = antiAliasingSettings ? globalTAA : world->TryGet<AntiAliasing::TemporalAAComponent>(e);
+            if (taa)
             {
                 ViewTemporalAA validated = ValidateTemporalAA(*taa);
                 validated.m_resetColorHistory = lightingSourceChanged;

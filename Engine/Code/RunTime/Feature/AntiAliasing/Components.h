@@ -13,7 +13,7 @@ namespace Spark::AntiAliasing
         Sixteen,
     };
 
-    //! On a camera entity: its view runs temporal anti-aliasing. Presence enables it.
+    //! Temporal AA parameters. On a camera, presence enables the camera fallback.
     struct TemporalAAComponent
     {
         //! Variance box width under motion, in standard deviations (Intel quality path).
@@ -27,6 +27,19 @@ namespace Spark::AntiAliasing
         float m_depthRejectionBias = 0.001f;
         //! Length of the jitter sequence; accumulation weight is maintained in history alpha.
         TemporalAAJitterSamples m_jitterSamples = TemporalAAJitterSamples::Eight;
+    };
+
+    //! Global anti-aliasing override on a render settings entity in the world.
+    struct AntiAliasingSettings
+    {
+        enum class Method
+        {
+            Off,
+            TAA,
+        };
+
+        Method m_method = Method::TAA;
+        TemporalAAComponent m_temporalAA;
     };
 }
 

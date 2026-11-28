@@ -4,16 +4,9 @@
 #include <imgui_internal.h>
 #include <GLFW/glfw3.h>
 
-#include <Log/ILogSystem.h>
-#include <ECS/WorldContext.h>
-#include <ECS/ExecuteContext.h>
-#include <ECS/Common.h>
-#include <CoreComponents/Name.h>
-#include <Hierarchy/IHierarchy.h>
 #include <Service/Service.h>
 #include <Feature/UI/ImGui/SparkImGui.h>
 #include <Feature/Window/IWindowSystem.h>
-#include "../../Component/Position.h"
 #include "../../Scene/SceneCommands.h"
 #include "UI/Bus/FileDialogBus.h"
 
@@ -184,7 +177,7 @@ namespace Editor
         }
     }
 
-    void MenuBar::Draw(WindowChrome& chrome)
+    void MenuBar::Draw(WindowChrome& chrome, bool& projectSettingsOpen)
     {
         if (!ImGui::BeginMenuBar())
         {
@@ -194,7 +187,7 @@ namespace Editor
         const ImRect bar = ImGui::GetCurrentWindow()->MenuBarRect();
 
         DrawBrand(bar.Min.y, bar.GetHeight());
-        DrawMenus();
+        DrawMenus(projectSettingsOpen);
 
         if (chrome.IsInstalled())
         {
@@ -296,10 +289,8 @@ namespace Editor
         ImGui::Dummy(ImVec2(x - origin.x + kBrandPadR, ImGui::GetFrameHeight()));
     }
 
-    void MenuBar::DrawMenus()
+    void MenuBar::DrawMenus(bool& projectSettingsOpen)
     {
-        auto& context = *WorldExecuteContext::Current();
-
         // Routed globally, so the accelerators the rows advertise also work with every menu
         // closed.
         bool newScene  = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal);
@@ -344,30 +335,10 @@ namespace Editor
             MenuRow("Cut", "Ctrl+X");
             MenuRow("Copy", "Ctrl+C");
             MenuRow("Paste", "Ctrl+V");
-            EndTopMenu();
-        }
-
-        if (BeginTopMenu("GameObject")) {
-            if (MenuRow("Create Empty")) {
-                Entity entt = context.CreateEntity("Parent Entity ");
-                Entity entt2 = context.CreateEntity("Sub1 Entity ");
-                Entity entt3 = context.CreateEntity("Sub2 Entity ");
-                //context.Add<Name>(entt);
-                if (auto hierarchy = Service<IHierarchy>::Get())
-                {
-                    //scene->AddEntity(entt);
-                    hierarchy->SetParent(entt2, entt);
-                    hierarchy->SetParent(entt3, entt2);
-                    Position p;
-                    p.x = 0.6;
-                    p.y = 6.5;
-                    p.z = 9.3;
-                    context.Add<Position>(entt, p);
-                    LOG_INFO("Created new GameObject");
-                }
-            }
-            if (MenuRow("Create Cube")) {
-                LOG_INFO("Created Cube");
+            MenuSeparator();
+            if (MenuRow("Project Settings...")) {
+                projectSettingsOpen = true;
+                ImGui::SetWindowFocus("Project Settings");
             }
             EndTopMenu();
         }

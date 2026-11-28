@@ -4,6 +4,11 @@
 #include <RHI/Context/RHIContext.h>
 #include <Tick/FrameTime.h>
 
+namespace Spark::AntiAliasing
+{
+    struct AntiAliasingSettings;
+}
+
 namespace Spark::Render
 {
     struct ViewportRenderSettings;
@@ -17,8 +22,8 @@ namespace Spark::Render
     //! Not an ISystem: a plain helper owned by RenderSystem and driven from
     //! RenderSystem::OnTick, sequenced before the encoding step.
     //!
-    //! Camera views run temporal passes, so each opts into a ViewHistory. A camera with a
-    //! TemporalAAComponent also gives its view ViewTemporalAA and a sub-pixel jitter per frame.
+    //! Camera views run temporal passes, so each opts into a ViewHistory. The resolved AA
+    //! settings determine whether its view gets ViewTemporalAA and sub-pixel jitter.
     //!
     //! Post-process settings (ViewBloom, ViewAmbientOcclusion, ViewScreenSpaceReflection,
     //! ViewTonemap) come from the scene's post-process volumes, the highest priority per group,
@@ -32,6 +37,7 @@ namespace Spark::Render
                     const Math::Vector2Int& outputOrigin, const Math::Vector2Int& outputSize,
                     const Math::Vector2Int& outputBufferSize,
                     const ViewportRenderSettings& viewportSettings,
+                    const AntiAliasing::AntiAliasingSettings* antiAliasingSettings,
                     const FrameTime& time);
         void Shutdown();
 

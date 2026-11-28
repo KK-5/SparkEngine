@@ -6,9 +6,11 @@
 
 #include <Log/ILogSystem.h>
 
+#include <Feature/AntiAliasing/Components.h>
 #include <Render/View/ViewportRenderSettings.h>
 
 #include "Private/EditorTheme.h"
+#include "Private/ProjectSettingsPanel.h"
 
 namespace Editor
 {
@@ -21,8 +23,9 @@ namespace Editor
 
         auto& world = *WorldExecuteContext::Current();
         // An entity outside the scene hierarchy survives opening or clearing the scene.
-        m_viewportSettingsEntity = world.CreateEntity();
-        world.Add<Render::ViewportRenderSettings>(m_viewportSettingsEntity);
+        m_renderSettingsEntity = world.CreateEntity();
+        world.Add<Render::ViewportRenderSettings>(m_renderSettingsEntity);
+        world.Add<AntiAliasing::AntiAliasingSettings>(m_renderSettingsEntity);
 
         m_dockLayoutInit = false;
         m_menuBar = eastl::make_unique<MenuBar>();
@@ -40,11 +43,11 @@ namespace Editor
 
     void EditorUI::ShutdownInternal()
     {
-        if (auto* world = WorldExecuteContext::Current(); world && world->Valid(m_viewportSettingsEntity))
+        if (auto* world = WorldExecuteContext::Current(); world && world->Valid(m_renderSettingsEntity))
         {
-            world->DestoryEntity(m_viewportSettingsEntity);
+            world->DestoryEntity(m_renderSettingsEntity);
         }
-        m_viewportSettingsEntity = NullEntity;
+        m_renderSettingsEntity = NullEntity;
 
         if (Spark::Input::InputEventBus::Handler::BusIsConnectedId(Spark::Input::InputBusId::EditorUI))
         {
@@ -113,11 +116,11 @@ namespace Editor
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0,0,0,0));
         ImGui::Begin("Main Window", nullptr, window_flags);
 
-        m_menuBar->Draw(m_windowChrome);
+        m_menuBar->Draw(m_windowChrome, m_projectSettingsOpen);
         ImGui::PopStyleVar();
 
         auto& world = *WorldExecuteContext::Current();
-        auto& viewportSettings = world.Get<Render::ViewportRenderSettings>(m_viewportSettingsEntity);
+        auto& viewportSettings = world.Get<Render::ViewportRenderSettings>(m_renderSettingsEntity);
         viewportSettings.m_mode = m_toolbar->Draw(viewportSettings.m_mode);
 
         // The splitters between docked panels paint with Separator; this makes them the gap.
@@ -136,6 +139,11 @@ namespace Editor
         m_inspector->Draw();
         m_componentView->Draw();
         m_materialWindow->Draw();
+        if (m_projectSettingsOpen)
+        {
+            auto& antiAliasingSettings = world.Get<AntiAliasing::AntiAliasingSettings>(m_renderSettingsEntity);
+            DrawProjectSettings(m_projectSettingsOpen, antiAliasingSettings, m_renderSettingsEntity);
+        }
         m_fileDialog->Draw();
     }
 
