@@ -12,7 +12,6 @@
 #include <Feature/InstanceLists/InstanceLists.h>
 #include <Binding/Scene/SceneBinding.h>
 #include <Binding/View/ViewBinding.h>
-#include <View/ShadowMapAllocator.h>
 #include <View/ViewTags.h>
 #include <Binding/Material/MaterialBinding.h>
 #include <Binding/Instance/InstanceBinding.h>
@@ -98,7 +97,6 @@ namespace Spark::Render
             .Build([](RenderPassScopes& p)
             {
                 const bool hasLights = p.ImportShared<LightBufferTag>(RHI::AttachmentId("SceneLights"));
-                const bool hasShadowViews = p.ImportShared<ShadowViewBufferTag>(RHI::AttachmentId("SceneShadowViews"));
                 const bool hasLtc1 = p.ImportShared<LTC1Tag>(RHI::AttachmentId("SceneLTC1"));
                 const bool hasLtc2 = p.ImportShared<LTC2Tag>(RHI::AttachmentId("SceneLTC2"));
                 const bool hasIrradiance = p.ImportShared<IrradianceCubeTag>(RHI::AttachmentId("SceneIrradiance"));
@@ -114,10 +112,6 @@ namespace Spark::Render
                 if (hasLights)
                 {
                     s.ReadBuffer(RHI::AttachmentId("SceneLights"));
-                }
-                if (hasShadowViews)
-                {
-                    s.ReadBuffer(RHI::AttachmentId("SceneShadowViews"));
                 }
                 if (hasLtc1)
                 {
@@ -145,14 +139,6 @@ namespace Spark::Render
                 s.DepthRead(RHI::AttachmentId("SceneDepth"));
                 s.Sampler(RHI::InputName("g_MatSampler"),
                     RHI::SamplerState::CreateAnisotropic(16, RHI::AddressMode::Wrap));
-
-                // Only lights holding shadow maps sample them, and none does until they exist.
-                if (IsShadowMapReady(*RHI::RHIExecuteContext::Current()))
-                {
-                    s.ReadImage(RHI::AttachmentId("ShadowMaps")).View(ShadowMapView(RHI::Format::R32_FLOAT))
-                        .Bind(RHI::InputName("g_ShadowMaps"));
-                    s.Sampler(RHI::InputName("g_ShadowSampler"), ShadowMapSampler());
-                }
 
                 // The list's draws, once DrawListCullingSystem has made their buffer and the
                 // geometry, the instance IDs, the instances and the materials exist.

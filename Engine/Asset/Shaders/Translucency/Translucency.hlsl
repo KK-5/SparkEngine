@@ -4,7 +4,6 @@
 #include <Shaders/VertexFactory/LocalVertexFactory.hlsli>
 #include <Shaders/Lib/ShadingCommon.hlsli>
 #include <Shaders/Lib/Lights.hlsli>
-#include <Shaders/Lib/Shadow/ShadowSampling.hlsli>
 #include <Shaders/Lib/BRDF/EnvBRDF.hlsli>
 #include <Shaders/Lib/AmbientOcclusion.hlsli>
 #include <Shaders/Lib/SpecularAA.hlsli>
@@ -20,9 +19,7 @@ struct ScopeParameters
 // in place, its colour and opacity whatever the blend mode. No velocity: what is behind keeps
 // its own.
 
-SamplerState           g_MatSampler    : register(s0, space2);
-Texture2DArray         g_ShadowMaps    : register(t0, space2);   // shadow maps as R32_FLOAT, bound once they exist
-SamplerComparisonState g_ShadowSampler : register(s1, space2);
+SamplerState g_MatSampler : register(s0, space2);
 
 struct VSOutput
 {
@@ -44,25 +41,6 @@ VSOutput VSMain(VertexFactoryInput input)
     return output;
 }
 
-//! Sampled from the shadow maps at the surface itself: the ShadowMask holds the opaque depth's.
-//! Lights with a mask slot are the shadowed ones, as in the Lights pass, and ShadowViewSystem
-//! grants none until the shadow maps exist, so they are bound whenever this reaches them.
-float LightShadow(AnalyticLightData light, float3 worldPos, float3 N)
-{
-    if (light.shadowMaskIndex < 0)
-    {
-        return 1.0;
-    }
-
-    int map = light.shadowIndex;
-    if (light.shadowMapCount > 1)
-    {
-        map += int(CubeFaceIndex(worldPos - light.position));
-    }
-    return SampleShadow(GetShadowView(map), uint(map), worldPos, N,
-                        g_ShadowMaps, g_ShadowSampler, g_ShadowMapTexelSize);
-}
-
 //! Every light of the scene. A light grid narrows the loop to the lights of the surface's cell.
 float3 GetForwardDirectLighting(float3 worldPos, float3 N, float3 V,
                                 float3 diffuseColor, float3 F0, float perceptualRoughness)
@@ -76,8 +54,7 @@ float3 GetForwardDirectLighting(float3 worldPos, float3 N, float3 V,
             continue;
         }
         const AnalyticLightData light = DecodeAnalyticLight(data);
-        color += EvaluateLightResponse(light, worldPos, N, V, diffuseColor, F0, perceptualRoughness)
-               * LightShadow(light, worldPos, N);
+        color += EvaluateLightResponse(light, worldPos, N, V, diffuseColor, F0, perceptualRoughness);
     }
     return color;
 }

@@ -26,7 +26,7 @@ struct BRDFResult
 BRDFResult EvaluateBRDF(float3 N, float3 V, float3 L, float3 diffuseColor, float3 F0, float perceptualRoughness)
 {
     float3 H = normalize(V + L);
-    float NoV = max(abs(dot(N, V)), 1e-4);   // floor to avoid /0; must stay <= 1 or F_Schlick's pow() gets a negative base -> NaN
+    float NoV = max(abs(dot(N, V)), 1e-4);   // floor to avoid division by zero
     float NoL = saturate(dot(N, L));
     float NoH = saturate(dot(N, H));
     float LoH = saturate(dot(L, H));
@@ -40,8 +40,8 @@ BRDFResult EvaluateBRDF(float3 N, float3 V, float3 L, float3 diffuseColor, float
     // specular BRDF
     float3 Fr = (D * Vis) * F;
 
-    // diffuse BRDF
-    float3 Fd = diffuseColor * Fd_Burley(NoV, NoL, LoH, roughness);
+    // Keep the base of Burley's Schlick pow() non-negative if the dot product rounds above 1.
+    float3 Fd = diffuseColor * Fd_Burley(min(NoV, 1.0), NoL, LoH, roughness);
 
     BRDFResult result;
     result.Diffuse = Fd * NoL;
