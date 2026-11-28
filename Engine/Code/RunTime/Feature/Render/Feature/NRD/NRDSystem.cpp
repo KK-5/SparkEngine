@@ -1,6 +1,7 @@
 #include "NRDSystem.h"
 
 #if SPARK_WITH_NRD
+#include "DenoisingSettings.h"
 #include "NRDInputPass.h"
 #include "NRDRelaxConstants.h"
 #include "NRDViewOutput.h"
@@ -39,11 +40,69 @@ namespace Spark::Render
     namespace
     {
         constexpr nrd::Identifier kDenoiserId = 1;
-        const float kHistoryTimeSeconds = nrd::RELAX_DEFAULT_ACCUMULATION_TIME;
         constexpr float kFrameTimeSmoothingSeconds = 0.20f;
         constexpr auto kQueue = RHI::HardwareQueueClass::Graphics;
         constexpr auto kTextureBindFlags = RHI::ImageBindFlags::ShaderReadWrite;
         constexpr uint32_t kInvalidPipeline = ~0u;
+
+        float ClampDenoisingSetting(float value, float minimum, float maximum, float fallback)
+        {
+            const float maxFloat = (eastl::numeric_limits<float>::max)();
+            const bool finite = value >= -maxFloat && value <= maxFloat;
+            return eastl::clamp(finite ? value : fallback, minimum, maximum);
+        }
+
+        uint32_t GetRelaxHistoryFrames(float seconds, float frameTime)
+        {
+            const float maxSeconds = nrd::RELAX_MAX_HISTORY_FRAME_NUM * frameTime;
+            const float length = ClampDenoisingSetting(seconds, 0.0f, maxSeconds, nrd::RELAX_DEFAULT_ACCUMULATION_TIME);
+            return eastl::clamp(nrd::GetMaxAccumulatedFrameNum(length, 1.0f / frameTime),
+                uint32_t{ 1 }, nrd::RELAX_MAX_HISTORY_FRAME_NUM);
+        }
+
+        nrd::RelaxSettings MakeRelaxSettings(const DenoisingSettings& denoising, float frameTime)
+        {
+            nrd::RelaxSettings settings{};
+            constexpr DenoisingSettings defaults{};
+            const float maxFloat = (eastl::numeric_limits<float>::max)();
+
+            settings.diffusePrepassBlurRadius = ClampDenoisingSetting(denoising.m_diffusePrepassBlurRadius,
+                0.0f, maxFloat, defaults.m_diffusePrepassBlurRadius);
+            settings.specularPrepassBlurRadius = ClampDenoisingSetting(denoising.m_specularPrepassBlurRadius,
+                0.0f, maxFloat, defaults.m_specularPrepassBlurRadius);
+            settings.atrousIterationNum = static_cast<uint32_t>(eastl::clamp(denoising.m_atrousIterations, 2, 8));
+
+            settings.diffusePhiLuminance = ClampDenoisingSetting(denoising.m_diffusePhiLuminance,
+                0.0f, maxFloat, defaults.m_diffusePhiLuminance);
+            settings.specularPhiLuminance = ClampDenoisingSetting(denoising.m_specularPhiLuminance,
+                0.0f, maxFloat, defaults.m_specularPhiLuminance);
+            settings.minHitDistanceWeight = ClampDenoisingSetting(denoising.m_minHitDistanceWeight,
+                0.001f, 0.2f, defaults.m_minHitDistanceWeight);
+            settings.depthThreshold = ClampDenoisingSetting(denoising.m_depthThreshold,
+                0.0f, 1.0f, defaults.m_depthThreshold);
+            settings.lobeAngleFraction = ClampDenoisingSetting(denoising.m_lobeAngleFraction,
+                0.0f, 1.0f, defaults.m_lobeAngleFraction);
+            settings.roughnessFraction = ClampDenoisingSetting(denoising.m_roughnessFraction,
+                0.0f, 1.0f, defaults.m_roughnessFraction);
+            settings.enableRoughnessEdgeStopping = denoising.m_enableRoughnessEdgeStopping;
+            settings.enableAntiFirefly = denoising.m_enableAntiFirefly;
+
+            settings.diffuseMaxAccumulatedFrameNum = GetRelaxHistoryFrames(denoising.m_diffuseHistorySeconds, frameTime);
+            settings.specularMaxAccumulatedFrameNum = GetRelaxHistoryFrames(denoising.m_specularHistorySeconds, frameTime);
+            const float fastFraction = ClampDenoisingSetting(denoising.m_fastHistoryFraction,
+                0.0f, 1.0f, defaults.m_fastHistoryFraction);
+            settings.diffuseMaxFastAccumulatedFrameNum = eastl::max(uint32_t{ 1 },
+                static_cast<uint32_t>(settings.diffuseMaxAccumulatedFrameNum * fastFraction));
+            settings.specularMaxFastAccumulatedFrameNum = eastl::max(uint32_t{ 1 },
+                static_cast<uint32_t>(settings.specularMaxAccumulatedFrameNum * fastFraction));
+            const uint32_t shortestFastHistory = eastl::min(settings.diffuseMaxFastAccumulatedFrameNum,
+                settings.specularMaxFastAccumulatedFrameNum);
+            settings.historyFixFrameNum = eastl::min(shortestFastHistory - 1,
+                static_cast<uint32_t>(eastl::clamp(denoising.m_historyFixFrames, 0, 3)));
+            settings.fastHistoryClampingSigmaScale = ClampDenoisingSetting(denoising.m_fastHistoryClampingSigmaScale,
+                1.0f, 3.0f, defaults.m_fastHistoryClampingSigmaScale);
+            return settings;
+        }
 
         enum class ClearType : uint8_t { Float, Uint, Count };
 
@@ -447,7 +506,6 @@ namespace Spark::Render
 
         RHI::Factory& m_factory;
         UniquePtr<nrd::Instance, DestroyInstance> m_instance;
-        nrd::RelaxSettings m_relaxSettings;
         Ptr<Resource::ShaderAsset> m_inputShader;
         RHI::Format m_normalRoughnessFormat = RHI::Format::Unknown;
         Ptr<RHI::PipelineLayoutDescriptor> m_layout;
@@ -589,7 +647,8 @@ namespace Spark::Render
         }
 
         state->m_instance.reset(instance);
-        const auto settingsResult = nrd::SetDenoiserSettings(*instance, kDenoiserId, &state->m_relaxSettings);
+        const auto relaxSettings = MakeRelaxSettings(DenoisingSettings{}, state->m_smoothedFrameTime);
+        const auto settingsResult = nrd::SetDenoiserSettings(*instance, kDenoiserId, &relaxSettings);
         if (settingsResult != nrd::Result::SUCCESS)
         {
             LOG_ERROR("[NRDSystem] SetDenoiserSettings failed ({}).", static_cast<unsigned>(settingsResult));
@@ -704,7 +763,7 @@ namespace Spark::Render
         registerStage(SPARK_COMPUTE_PASS(passes, "NRDRelaxAtrous"), RelaxStage::Atrous);
     }
 
-    void NRDSystem::PrepareFrame(RHI::RHIContext& rhiContext, const FrameTime& time)
+    void NRDSystem::PrepareFrame(RHI::RHIContext& rhiContext, const FrameTime& time, const DenoisingSettings& denoising)
     {
         if (!m_state)
         {
@@ -776,16 +835,7 @@ namespace Spark::Render
         const float smoothedFrameTime = restart ? frameTime
             : state.m_smoothedFrameTime + (frameTime - state.m_smoothedFrameTime) * smoothingWeight;
 
-        auto relaxSettings = state.m_relaxSettings;
-        const uint32_t historyFrames = eastl::clamp(
-            nrd::GetMaxAccumulatedFrameNum(kHistoryTimeSeconds, 1.0f / smoothedFrameTime),
-            uint32_t{ 1 }, nrd::RELAX_MAX_HISTORY_FRAME_NUM);
-        const uint32_t fastHistoryFrames = eastl::max(uint32_t{ 1 }, historyFrames / 5);
-        relaxSettings.diffuseMaxAccumulatedFrameNum = historyFrames;
-        relaxSettings.specularMaxAccumulatedFrameNum = historyFrames;
-        relaxSettings.diffuseMaxFastAccumulatedFrameNum = fastHistoryFrames;
-        relaxSettings.specularMaxFastAccumulatedFrameNum = fastHistoryFrames;
-        relaxSettings.historyFixFrameNum = eastl::min(relaxSettings.historyFixFrameNum, fastHistoryFrames - 1);
+        const auto relaxSettings = MakeRelaxSettings(denoising, smoothedFrameTime);
         result = nrd::SetDenoiserSettings(instance, kDenoiserId, &relaxSettings);
         if (result != nrd::Result::SUCCESS)
         {
@@ -842,7 +892,7 @@ namespace Spark::Render
 
     void NRDSystem::Init(RHI::Factory&, RHI::Device&) {}
     void NRDSystem::SetUp(PassContext&) {}
-    void NRDSystem::PrepareFrame(RHI::RHIContext&, const FrameTime&) {}
+    void NRDSystem::PrepareFrame(RHI::RHIContext&, const FrameTime&, const DenoisingSettings&) {}
     void NRDSystem::Shutdown(RHI::RHIContext&) {}
 #endif
 

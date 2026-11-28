@@ -17,6 +17,7 @@ namespace Spark::RHI
 namespace Spark::Render
 {
     class PassContext;
+    struct DenoisingSettings;
 
     class NRDSystem
     {
@@ -26,7 +27,7 @@ namespace Spark::Render
 
         void Init(RHI::Factory& factory, RHI::Device& device);
         void SetUp(PassContext& passes);
-        void PrepareFrame(RHI::RHIContext& rhiContext, const FrameTime& time);
+        void PrepareFrame(RHI::RHIContext& rhiContext, const FrameTime& time, const DenoisingSettings& denoising);
         //! After the render graph has made the GPU idle.
         void Shutdown(RHI::RHIContext& rhiContext);
 

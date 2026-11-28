@@ -143,16 +143,16 @@ namespace Editor
         return pressed;
     }
 
-    eastl::string DrawFieldLabel(float width, const char* label)
+    eastl::string DrawFieldLabel(float width, const char* label, float labelIndent)
     {
-        // Where this row starts, which is not the window's content edge -- callers indent
-        // each field. Both the elision budget and the widget's column are measured from
-        // here; an absolute SameLine would spend the indent out of the label's column and
-        // leave the text to be painted over by exactly that much.
         const float rowStart   = ImGui::GetCursorPosX();
         const float labelWidth = width * kLabelWidthRatio;
+        const eastl::string shortened = Ellipsize(label, labelWidth - labelIndent - kLabelGap);
 
-        const eastl::string shortened = Ellipsize(label, labelWidth - kLabelGap);
+        if (labelIndent != 0.f)
+        {
+            ImGui::SetCursorPosX(rowStart + labelIndent);
+        }
 
         ImGui::AlignTextToFramePadding();
         // Unformatted: a field name is data, not a format string, and one containing '%'
@@ -171,7 +171,7 @@ namespace Editor
     }
 
     bool DrawFieldWidget(const MetaType& owner, TypeId fieldId, MetaData& data,
-                         MetaAny& instance, float width, uint32_t editEntity)
+                         MetaAny& instance, float width, uint32_t editEntity, float labelIndent)
     {
         const char* name = data.name();
         MetaCustom  uiElement = data.custom();
@@ -186,7 +186,7 @@ namespace Editor
                 eastl::string buffer;
                 buffer.resize(ui->maxLength);
                 strcpy(buffer.data(), value->data());
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::InputText(label.c_str(), buffer.data(), buffer.size(), ui->readOnly ? ImGuiInputTextFlags_ReadOnly : 0))
                 {
@@ -209,7 +209,7 @@ namespace Editor
                 eastl::string buffer;
                 buffer.resize(ui->maxLength);
                 strcpy(buffer.data(), value->data());
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 ImGui::PushStyleColor(ImGuiCol_FrameBg, Theme::kBlockBg);
                 ImGui::InputText(label.c_str(), buffer.data(), buffer.size(), ImGuiInputTextFlags_ReadOnly);
                 ImGui::PopStyleColor();
@@ -225,7 +225,7 @@ namespace Editor
             FloatElement* ui = static_cast<FloatElement*>(uiElement);
             if (float* value = fieldValue.try_cast<float>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::DragFloat(label.c_str(), value, ui->speed, ui->min, ui->max, ui->format.c_str()))
                 {
@@ -245,7 +245,7 @@ namespace Editor
             FloatSliderElement* ui = static_cast<FloatSliderElement*>(uiElement);
             if (float* value = fieldValue.try_cast<float>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::SliderFloat(label.c_str(), value, ui->min, ui->max, ui->format.c_str()))
                 {
@@ -265,7 +265,7 @@ namespace Editor
             IntElement* ui = static_cast<IntElement*>(uiElement);
             if (int* value = fieldValue.try_cast<int>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::DragInt(label.c_str(), value, ui->speed, ui->min, ui->max))
                 {
@@ -285,7 +285,7 @@ namespace Editor
             IntSliderElement* ui = static_cast<IntSliderElement*>(uiElement);
             if (int* value = fieldValue.try_cast<int>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::SliderInt(label.c_str(), value, ui->min, ui->max))
                 {
@@ -305,7 +305,7 @@ namespace Editor
             UIntElement* ui = static_cast<UIntElement*>(uiElement);
             if (uint32_t* value = fieldValue.try_cast<uint32_t>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::DragScalar(label.c_str(), ImGuiDataType_U32, value, ui->speed, &ui->min, &ui->max))
                 {
@@ -325,7 +325,7 @@ namespace Editor
             UIntSliderElement* ui = static_cast<UIntSliderElement*>(uiElement);
             if (uint32_t* value = fieldValue.try_cast<uint32_t>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::SliderScalar(label.c_str(), ImGuiDataType_U32, value, &ui->min, &ui->max))
                 {
@@ -345,7 +345,7 @@ namespace Editor
             BoolElement* ui = static_cast<BoolElement*>(uiElement);
             if (bool* value = fieldValue.try_cast<bool>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::Checkbox(label.c_str(), value))
                 {
@@ -365,7 +365,7 @@ namespace Editor
             Vec2Element* ui = static_cast<Vec2Element*>(uiElement);
             if (Math::Vector2* value = fieldValue.try_cast<Math::Vector2>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 float inputValue[2] = {value->x, value->y};
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::DragFloat2(label.c_str(), inputValue, ui->speed, ui->min, ui->max, ui->format.c_str()))
@@ -387,7 +387,7 @@ namespace Editor
             Vec3Element* ui = static_cast<Vec3Element*>(uiElement);
             if (Math::Vector3* value = fieldValue.try_cast<Math::Vector3>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 float inputValue[3] = {value->x, value->y, value->z};
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::DragFloat3(label.c_str(), inputValue, ui->speed, ui->min, ui->max, ui->format.c_str()))
@@ -409,7 +409,7 @@ namespace Editor
             ColorElement* ui = static_cast<ColorElement*>(uiElement);
             if (Math::Color* value = fieldValue.try_cast<Math::Color>())
             {
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 float inputValue[4] = {value->r, value->g, value->b, value->a};
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (ImGui::ColorEdit4(label.c_str(), inputValue))
@@ -436,7 +436,7 @@ namespace Editor
                 bool          elided = false;
                 eastl::string buffer = BoxText(display, FieldInputWidth(width), elided);
 
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 ImGui::InputText(label.c_str(), buffer.data(), buffer.size(), ImGuiInputTextFlags_ReadOnly);
                 if (ui->readOnly) { ImGui::EndDisabled(); }
@@ -487,7 +487,7 @@ namespace Editor
                 eastl::string buffer = BoxText(display,
                     FieldInputWidth(width) - (showClear ? BoxIconSlot() : 0.f), elided);
 
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
 
                 if (ui->readOnly) { ImGui::BeginDisabled(true); }
                 if (showClear) { ImGui::SetNextItemAllowOverlap(); }
@@ -553,7 +553,7 @@ namespace Editor
             if (fieldValue.allow_cast<int>())
             {
                 const int value = fieldValue.cast<int>();
-                eastl::string label = DrawFieldLabel(width, name);
+                eastl::string label = DrawFieldLabel(width, name, labelIndent);
 
                 // The combo counts entries, the field holds the enum's value: the two are the
                 // same number only for an enum that counts from zero.

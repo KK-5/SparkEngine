@@ -29,9 +29,10 @@ namespace Editor
     const Spark::Resource::Asset* AcceptAssetDrop(Spark::Resource::AssetType expected);
 
     //! The two-column layout every field shares: label on the left, widget on the right.
+    //! `labelIndent` moves the label within its column.
     //! Returns the "##label" ImGui id for the widget that follows. Exported because the
     //! material slot in Component View draws its own rows and has to line up with these.
-    eastl::string DrawFieldLabel(float width, const char* label);
+    eastl::string DrawFieldLabel(float width, const char* label, float labelIndent = 0.f);
 
     //! What DrawFieldLabel leaves for the widget. A row that puts something else beside
     //! its widget -- a button -- takes that width out of this, or the extra item is laid
@@ -69,7 +70,7 @@ namespace Editor
     //! MaterialRefElement (see MaterialSlot.h), which only appears on world components.
     bool DrawFieldWidget(const Spark::MetaType& owner, Spark::TypeId fieldId,
                          Spark::MetaData& data, Spark::MetaAny& instance,
-                         float width, uint32_t editEntity);
+                         float width, uint32_t editEntity, float labelIndent = 0.f);
 
     //! Every field of `type`, in registration order. Returns whether any of them changed.
     bool DrawFieldWidgets(const Spark::MetaType& type, Spark::MetaAny& instance,

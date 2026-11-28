@@ -7,6 +7,7 @@
 #include <Log/ILogSystem.h>
 
 #include <Feature/AntiAliasing/Components.h>
+#include <Render/Feature/NRD/DenoisingSettings.h>
 #include <Render/View/ViewportRenderSettings.h>
 
 #include "Private/EditorTheme.h"
@@ -26,6 +27,7 @@ namespace Editor
         m_renderSettingsEntity = world.CreateEntity();
         world.Add<Render::ViewportRenderSettings>(m_renderSettingsEntity);
         world.Add<AntiAliasing::AntiAliasingSettings>(m_renderSettingsEntity);
+        world.Add<Render::DenoisingSettings>(m_renderSettingsEntity);
 
         m_dockLayoutInit = false;
         m_menuBar = eastl::make_unique<MenuBar>();
@@ -142,7 +144,8 @@ namespace Editor
         if (m_projectSettingsOpen)
         {
             auto& antiAliasingSettings = world.Get<AntiAliasing::AntiAliasingSettings>(m_renderSettingsEntity);
-            DrawProjectSettings(m_projectSettingsOpen, antiAliasingSettings, m_renderSettingsEntity);
+            auto& denoisingSettings = world.Get<Render::DenoisingSettings>(m_renderSettingsEntity);
+            DrawProjectSettings(m_projectSettingsOpen, antiAliasingSettings, denoisingSettings, m_renderSettingsEntity);
         }
         m_fileDialog->Draw();
     }

@@ -27,6 +27,7 @@
 #include <RHI/Command/DrawArguments.h>
 
 #include <Feature/AntiAliasing/Components.h>
+#include <Feature/NRD/DenoisingSettings.h>
 #include <Feature/DepthPre/DepthPrePass.h>
 #include <Feature/GBuffer/GBufferPass.h>
 #include <Feature/HZB/HZBPass.h>
@@ -61,6 +62,7 @@ namespace Spark::Render
         {
             ViewportRenderSettings m_viewport;
             eastl::optional<AntiAliasing::AntiAliasingSettings> m_antiAliasing;
+            DenoisingSettings m_denoising;
         };
 
         RenderFrameSettings FetchRenderSettings(const WorldContext* world)
@@ -79,6 +81,11 @@ namespace Spark::Render
             for (auto [entity, antiAliasing] : world->GetView<AntiAliasing::AntiAliasingSettings>(ExcludeDeadTag).each())
             {
                 settings.m_antiAliasing = antiAliasing;
+                break;
+            }
+            for (auto [entity, denoising] : world->GetView<DenoisingSettings>(ExcludeDeadTag).each())
+            {
+                settings.m_denoising = denoising;
                 break;
             }
             return settings;
@@ -418,7 +425,7 @@ namespace Spark::Render
         // each light into LightData.
         m_shadowMaskSystem.Update();
         m_viewBindingSystem.Update(time);
-        m_nrdSystem.PrepareFrame(rhiCtx, time);
+        m_nrdSystem.PrepareFrame(rhiCtx, time, settings.m_denoising);
 
         m_sceneTextureSystem.Update(rhiCtx);
         // Scene and instance bindings both read this frame's material slots.
