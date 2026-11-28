@@ -2,15 +2,20 @@
 
 #include <cfloat>
 #include <cstdio>
+#include <optional>
 
 #include <imgui.h>
 #include <imgui_internal.h>
+
+#include <Render/View/ViewportRenderSettings.h>
 
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 
 namespace Editor
 {
+    using Spark::Render::ViewportRenderMode;
+
     namespace
     {
         constexpr float kHeight   = Theme::Px(38.f);
@@ -297,12 +302,16 @@ namespace Editor
         //! nearly always toggled more than one at a time, and it carries its box at the right
         //! so the icon column stays the icon column.
         bool ListRow(Icons::Icon icon, const char* label, bool marked, Mark mark,
-                     const char* tooltip)
+                     const char* tooltip, bool enabled = true)
         {
             Theme::ScopedFont font(Theme::Face::UI, Theme::kSizeLabel);
 
             ImGuiSelectableFlags flags = ImGuiSelectableFlags_SpanAvailWidth;
             float                tail  = 0.f;
+            if (!enabled)
+            {
+                flags |= ImGuiSelectableFlags_Disabled;
+            }
             if (mark == Mark::Check)
             {
                 flags |= ImGuiSelectableFlags_NoAutoClosePopups;
@@ -330,7 +339,11 @@ namespace Editor
             const float  cy   = (min.y + max.y) * 0.5f;
             ImDrawList*  draw = ImGui::GetWindowDrawList();
 
-            const ImU32 color = marked ? Theme::kTextStrong : Theme::kTextLabel;
+            ImU32 color = enabled ? Theme::kTextLabel : Theme::kTextDimmer;
+            if (marked)
+            {
+                color = Theme::kTextStrong;
+            }
             DrawIcon(draw, icon, ImVec2(min.x + kRowPadX + kRowIcon * 0.5f, cy), kRowIcon, color);
             draw->AddText(Theme::Snap(ImVec2(min.x + kMarkRoom, cy - ImGui::GetFontSize() * 0.5f)),
                           color, label);
@@ -374,13 +387,22 @@ namespace Editor
         constexpr const char* kSpaceHints[kSpaceCount] = {"Transforms follow the world axes",
                                                           "Transforms follow the entity's own axes"};
 
-        constexpr int         kViewModeCount                 = 6;
-        constexpr Icons::Icon kViewModeIcons[kViewModeCount] = {
-            Icons::Icon::ViewLit,       Icons::Icon::ViewUnlit,
-            Icons::Icon::ViewWireframe, Icons::Icon::ViewNormal,
-            Icons::Icon::ViewOcclusion, Icons::Icon::ViewComplexity};
-        constexpr const char* kViewModeNames[kViewModeCount] = {"Lit",     "Unlit",     "Wireframe",
-                                                                "Normals", "Occlusion", "Complexity"};
+        struct ViewModeOption
+        {
+            Icons::Icon                       m_icon;
+            const char*                       m_label;
+            std::optional<ViewportRenderMode> m_mode;
+        };
+
+        constexpr ViewModeOption kViewModeOptions[] = {
+            {Icons::Icon::ViewLit,        "Lit(Denoising)", ViewportRenderMode::LitDenoising},
+            {Icons::Icon::ViewLit,        "Lit",            ViewportRenderMode::Lit},
+            {Icons::Icon::ViewUnlit,      "Unlit",          std::nullopt},
+            {Icons::Icon::ViewWireframe,  "Wireframe",      std::nullopt},
+            {Icons::Icon::ViewNormal,     "Normals",        ViewportRenderMode::Normals},
+            {Icons::Icon::ViewOcclusion,  "Occlusion",      std::nullopt},
+            {Icons::Icon::ViewComplexity, "Complexity",     std::nullopt},
+        };
 
         constexpr int         kOverlayCount                = 4;
         constexpr Icons::Icon kOverlayIcons[kOverlayCount] = {
@@ -402,7 +424,7 @@ namespace Editor
         return kHeight;
     }
 
-    void Toolbar::Draw()
+    ViewportRenderMode Toolbar::Draw(ViewportRenderMode viewMode)
     {
         ImDrawList*  draw   = ImGui::GetWindowDrawList();
         const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -461,14 +483,13 @@ namespace Editor
         // Every choice on this bar is the same shape: an icon, the live value, a caret. The
         // icon says which choice it is, which is what the dim word beside it used to do.
         const auto field = [&](const char* id, Icons::Icon icon, const char* value,
-                               const char* const* options, int count, const char* tooltip,
+                               float labelWidth, const char* tooltip,
                                ImVec2& anchor) -> bool
         {
             anchor = ImVec2(x, centerY + kItemH * 0.5f + Theme::Px(3.f));
 
             ImVec2     glyph;
-            const bool opened = Chip(id, value, kIcon, true, x, centerY, tooltip, &glyph,
-                                     WidestLabel(options, count));
+            const bool opened = Chip(id, value, kIcon, true, x, centerY, tooltip, &glyph, labelWidth);
             DrawIcon(draw, icon, glyph, kIcon, Theme::kTextItem);
 
             x += kFieldGap;
@@ -479,7 +500,7 @@ namespace Editor
 
         {
             const int space = static_cast<int>(m_space);
-            if (field("##Space", kSpaceIcons[space], kSpaceNames[space], kSpaceNames, kSpaceCount,
+            if (field("##Space", kSpaceIcons[space], kSpaceNames[space], WidestLabel(kSpaceNames, kSpaceCount),
                       "Which axes the gizmo follows", anchor))
             {
                 ImGui::OpenPopup("##SpaceList");
@@ -500,21 +521,31 @@ namespace Editor
         }
 
         {
-            const int mode = static_cast<int>(m_viewMode);
-            if (field("##View", kViewModeIcons[mode], kViewModeNames[mode], kViewModeNames,
-                      kViewModeCount, "What the viewport shades with", anchor))
+            const ViewModeOption* selected = &kViewModeOptions[0];
+            float labelWidth = 0.f;
+            for (const auto& option : kViewModeOptions)
+            {
+                labelWidth = ImMax(labelWidth, LabelWidth(option.m_label));
+                if (option.m_mode == viewMode)
+                {
+                    selected = &option;
+                }
+            }
+
+            if (field("##View", selected->m_icon, selected->m_label, labelWidth,
+                      "What the viewport shades with", anchor))
             {
                 ImGui::OpenPopup("##ViewList");
             }
             if (BeginList("##ViewList", anchor, Theme::Px(160.f)))
             {
                 ListHeader("View Mode");
-                for (int i = 0; i < kViewModeCount; ++i)
+                for (const auto& option : kViewModeOptions)
                 {
-                    if (ListRow(kViewModeIcons[i], kViewModeNames[i], i == mode, Mark::Dot,
-                                nullptr))
+                    if (ListRow(option.m_icon, option.m_label, &option == selected, Mark::Dot,
+                                nullptr, option.m_mode.has_value()))
                     {
-                        m_viewMode = static_cast<ViewMode>(i);
+                        viewMode = option.m_mode.value_or(viewMode);
                     }
                 }
                 EndList();
@@ -535,9 +566,7 @@ namespace Editor
             // It keeps its word, since a count alone names nothing.
             char summary[24];
             snprintf(summary, sizeof(summary), "Show %d / %d", on, kOverlayCount);
-            const char* widest[] = {"Show 0 / 0"};
-
-            if (field("##Show", Icons::Icon::ShowGrid, summary, widest, 1,
+            if (field("##Show", Icons::Icon::ShowGrid, summary, LabelWidth("Show 0 / 0"),
                       "What the viewport draws on top", anchor))
             {
                 ImGui::OpenPopup("##ShowList");
@@ -611,5 +640,6 @@ namespace Editor
         // The bar is painted, not laid out; this is what tells the window how tall it is.
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(ImVec2(width, kHeight));
+        return viewMode;
     }
 }

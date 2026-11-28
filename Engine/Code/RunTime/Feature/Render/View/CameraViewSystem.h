@@ -6,10 +6,11 @@
 
 namespace Spark::Render
 {
+    struct ViewportRenderSettings;
+
     //! A view PRODUCER: reconciles MainViewTag view entities against the world's cameras
-    //! every frame — find-or-create per camera, refresh its View, reap the orphans. Writes
-    //! only the View component; encoding it into the view's g_Views row is ViewBindingSystem's job,
-    //! which does that for every view regardless of who produced it.
+    //! every frame — find-or-create per camera, refresh its View and settings, reap the orphans.
+    //! ViewBindingSystem encodes the g_Views row for each view, regardless of its producer.
     //!
     //! A ShadowViewSystem (lights -> N views each) would sit beside this one, not inside it.
     //!
@@ -30,6 +31,7 @@ namespace Spark::Render
         void Update(const Math::Vector2Int& renderSize,
                     const Math::Vector2Int& outputOrigin, const Math::Vector2Int& outputSize,
                     const Math::Vector2Int& outputBufferSize,
+                    const ViewportRenderSettings& viewportSettings,
                     const FrameTime& time);
         void Shutdown();
 

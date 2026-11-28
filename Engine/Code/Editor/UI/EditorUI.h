@@ -54,6 +54,7 @@ namespace Editor
         void SetupDefaultLayout(ImGuiID dockspaceId);
 
         bool m_dockLayoutInit;
+        Spark::Entity m_viewportSettingsEntity = Spark::NullEntity;
 
         //! Kept across frames where the viewport collapses (minimized), since a zero-sized
         //! scene target is not creatable.

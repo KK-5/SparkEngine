@@ -1,5 +1,7 @@
 #include "RenderSystem.h"
 
+#include <ECS/Tag.h>
+#include <ECS/WorldContext.h>
 #include <Log/ILogSystem.h>
 
 #include <RHI/SwapChain/SwapChainDescriptor.h>
@@ -18,6 +20,7 @@
 #include <Pass/Component/RHIComponents.h>
 
 #include <Drawable/DrawTag.h>
+#include <View/ViewportRenderSettings.h>
 
 #include <RHI/Command/DrawArguments.h>
 
@@ -369,9 +372,20 @@ namespace Spark::Render
         // SceneColor and Tonemap, which reads its input pixel for pixel.
         const Math::Vector2Int renderSize = outputSize;
 
+        // Snapshot the request before building views. The editor draws later, in UIPass.
+        ViewportRenderSettings viewportSettings;
+        if (const auto* world = WorldExecuteContext::Current())
+        {
+            for (auto [entity, settings] : world->GetView<ViewportRenderSettings>(ExcludeDeadTag).each())
+            {
+                viewportSettings = settings;
+                break;
+            }
+        }
+
         // Produce this frame's views, then encode all of them in one place. A view created
         // just now still gets picked up by CompileShaderInputs later in this same frame.
-        m_cameraViewSystem.Update(renderSize, outputOrigin, outputSize, swapChainSize, time);
+        m_cameraViewSystem.Update(renderSize, outputOrigin, outputSize, swapChainSize, viewportSettings, time);
         // After the camera views: a directional light's ortho box follows the main view.
         m_shadowViewSystem.Update();
         // After the tiles are granted, before SceneBindingSystem marshals the slot it hands

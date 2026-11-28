@@ -20,6 +20,7 @@
 #include "ViewComponents.h"
 #include "ViewTags.h"
 #include "ViewFactory.h"
+#include "ViewportRenderSettings.h"
 
 namespace Spark::Render
 {
@@ -219,6 +220,7 @@ namespace Spark::Render
     void CameraViewSystem::Update(const Math::Vector2Int& renderSize,
                                   const Math::Vector2Int& outputOrigin, const Math::Vector2Int& outputSize,
                                   const Math::Vector2Int& outputBufferSize,
+                                  const ViewportRenderSettings& viewportSettings,
                                   const FrameTime& time)
     {
         auto* world  = WorldExecuteContext::Current();
@@ -259,6 +261,8 @@ namespace Spark::Render
             }
             const RHI::RHIHandle mainView   = mainRef->m_view.Get();
             const RHI::RHIHandle outputView = outputRef->m_view.Get();
+            rhiCtx->AddOrReplace<ViewportRenderSettings>(mainView, viewportSettings);
+            rhiCtx->AddOrReplace<ViewportRenderSettings>(outputView, viewportSettings);
             if (!hadMainView)
             {
                 rhiCtx->Add<ViewHistory>(mainView);

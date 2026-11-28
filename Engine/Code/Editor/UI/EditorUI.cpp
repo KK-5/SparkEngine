@@ -6,7 +6,7 @@
 
 #include <Log/ILogSystem.h>
 
-#include <Render/Feature/UI/RenderUIInterface.h>
+#include <Render/View/ViewportRenderSettings.h>
 
 #include "Private/EditorTheme.h"
 
@@ -18,6 +18,11 @@ namespace Editor
     {
         Spark::UI::SparkImGui::InitInternal();
         Theme::Apply();
+
+        auto& world = *WorldExecuteContext::Current();
+        // An entity outside the scene hierarchy survives opening or clearing the scene.
+        m_viewportSettingsEntity = world.CreateEntity();
+        world.Add<Render::ViewportRenderSettings>(m_viewportSettingsEntity);
 
         m_dockLayoutInit = false;
         m_menuBar = eastl::make_unique<MenuBar>();
@@ -35,6 +40,12 @@ namespace Editor
 
     void EditorUI::ShutdownInternal()
     {
+        if (auto* world = WorldExecuteContext::Current(); world && world->Valid(m_viewportSettingsEntity))
+        {
+            world->DestoryEntity(m_viewportSettingsEntity);
+        }
+        m_viewportSettingsEntity = NullEntity;
+
         if (Spark::Input::InputEventBus::Handler::BusIsConnectedId(Spark::Input::InputBusId::EditorUI))
         {
             Spark::Input::InputEventBus::Handler::BusDisconnect(Spark::Input::InputBusId::EditorUI);
@@ -105,7 +116,9 @@ namespace Editor
         m_menuBar->Draw(m_windowChrome);
         ImGui::PopStyleVar();
 
-        m_toolbar->Draw();
+        auto& world = *WorldExecuteContext::Current();
+        auto& viewportSettings = world.Get<Render::ViewportRenderSettings>(m_viewportSettingsEntity);
+        viewportSettings.m_mode = m_toolbar->Draw(viewportSettings.m_mode);
 
         // The splitters between docked panels paint with Separator; this makes them the gap.
         ImGui::PushStyleColor(ImGuiCol_Separator, Theme::kAppBg);
