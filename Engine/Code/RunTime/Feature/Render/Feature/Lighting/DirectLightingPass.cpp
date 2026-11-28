@@ -19,6 +19,7 @@
 #include <RHI/Resource/Buffer/BufferViewDescriptor.h>
 #include <RHI/Resource/Image/ImageDescriptor.h>
 #include <View/ViewTags.h>
+#include <View/ViewportRenderSettings.h>
 
 namespace Spark::Render
 {
@@ -204,6 +205,8 @@ namespace Spark::Render
                     auto& rhiContext = *RHI::RHIExecuteContext::Current();
                     const auto view = rhiContext.GetView<MainViewTag, NRDViewOutput>(Exclude<DeadTag, ViewInactiveTag>).front();
                     const auto* output = view == RHI::NullHandle ? nullptr : &rhiContext.Get<NRDViewOutput>(view);
+                    const auto* viewport = output ? rhiContext.TryGet<ViewportRenderSettings>(view) : nullptr;
+                    const bool useDenoisedLighting = output && (!viewport || viewport->UsesDenoisedLighting());
 
                     // Raw views fill the optional slots on frames with an empty NRD rect.
                     scope.ReadImage(output ? NRDOutputs::Diffuse : Signal::DiffuseName()).Bind(RHI::InputName("g_NRDDiffuse"));
@@ -211,6 +214,7 @@ namespace Spark::Render
                     scope.ReadImage(Signal::ViewZName()).Bind(RHI::InputName("g_LightingViewZ"));
                     scope.Constant(RHI::InputName("nrdRectSize"), output ? output->m_rectSize : eastl::array<uint32_t, 2>{});
                     scope.Constant(RHI::InputName("nrdDenoisingRange"), output ? output->m_denoisingRange : 0.0f);
+                    scope.Constant(RHI::InputName("useDenoisedLighting"), useDenoisedLighting ? 1u : 0u);
                 }
                 // Only material colors survive reflection in the composition shader.
                 scope.ReadImage(RHI::AttachmentId("GBufferSurface")).Bind(RHI::InputName("g_GBufferSurface"));

@@ -16,9 +16,11 @@
 #include <RenderGraph/RenderGraphExecuter.h>
 
 #include <Binding/View/ViewBinding.h>
+#include <CoreComponents/Tags.h>
 #include <View/ViewTags.h>
 #include <View/MainView.h>
 #include <View/ViewComponents.h>
+#include <View/ViewportRenderSettings.h>
 
 #include <Feature/PostProcess/PostProcessResources.h>
 
@@ -92,36 +94,51 @@ namespace Spark::Render
                 clear.m_clearValue  = RHI::ClearValue::CreateVector4Float(0.f, 0.f, 0.f, 1.f);
 
                 auto& rhiContext = *RHI::RHIExecuteContext::Current();
+                bool showNormals = false;
+                for (auto [view, viewport] : rhiContext.GetView<OutputViewTag, ViewportRenderSettings>(Exclude<DeadTag, ViewInactiveTag>).each())
+                {
+                    showNormals = viewport.m_mode == ViewportRenderMode::Normals;
+                    break;
+                }
 
                 auto s = p.Scope();
                 s.ReadBuffer(RHI::AttachmentId("Views"));
                 s.RenderTarget(RHI::AttachmentId("SwapChain"), clear);
-                s.ReadImage(PostProcess::SceneColorName(rhiContext)).Bind(RHI::InputName("g_SceneColor"));
-
-                // lerp(scene, glow, intensity): the light the glow scatters is taken from the
-                // scene, not added to it.
-                float sceneWeight = 1.0f;
-                float bloomWeight = 0.0f;
-                if (const ViewBloom* bloom = FindMainViewComponent<ViewBloom>(rhiContext))
+                s.Constant(RHI::InputName("showNormals"), showNormals ? 1u : 0u);
+                if (showNormals)
                 {
-                    sceneWeight = 1.0f - bloom->m_intensity;
-                    bloomWeight = bloom->m_intensity * PostProcess::BloomScale(p.GetRenderSize());
-                    s.ReadImage(PostProcess::BloomName()).Bind(RHI::InputName("g_Bloom"));
+                    s.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
+                    s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName("g_SceneDepth"));
                 }
-                s.Constant(RHI::InputName("g_SceneWeight"), sceneWeight);
-                s.Constant(RHI::InputName("g_BloomWeight"), bloomWeight);
+                else
+                {
+                    s.ReadImage(PostProcess::SceneColorName(rhiContext)).Bind(RHI::InputName("g_SceneColor"));
 
-                // AgX graded by the look while the view has one; otherwise Reinhard, and the look
-                // is unused.
-                const ViewTonemap* tonemap = FindMainViewComponent<ViewTonemap>(rhiContext);
-                const ViewTonemap look = tonemap != nullptr ? *tonemap : ViewTonemap{};
-                s.Constant(RHI::InputName("g_TonemapEnabled"), tonemap != nullptr ? 1u : 0u);
-                s.Constant(RHI::InputName("g_LookContrast"), look.m_contrast);
-                s.Constant(RHI::InputName("g_LookSaturation"), look.m_saturation);
-                s.Constant(RHI::InputName("g_LookGreyscale"), look.m_greyscale ? 1u : 0u);
+                    // lerp(scene, glow, intensity): the light the glow scatters is taken from the
+                    // scene, not added to it.
+                    float sceneWeight = 1.0f;
+                    float bloomWeight = 0.0f;
+                    if (const ViewBloom* bloom = FindMainViewComponent<ViewBloom>(rhiContext))
+                    {
+                        sceneWeight = 1.0f - bloom->m_intensity;
+                        bloomWeight = bloom->m_intensity * PostProcess::BloomScale(p.GetRenderSize());
+                        s.ReadImage(PostProcess::BloomName()).Bind(RHI::InputName("g_Bloom"));
+                    }
+                    s.Constant(RHI::InputName("g_SceneWeight"), sceneWeight);
+                    s.Constant(RHI::InputName("g_BloomWeight"), bloomWeight);
+
+                    // AgX graded by the look while the view has one; otherwise Reinhard, and the look
+                    // is unused.
+                    const ViewTonemap* tonemap = FindMainViewComponent<ViewTonemap>(rhiContext);
+                    const ViewTonemap look = tonemap != nullptr ? *tonemap : ViewTonemap{};
+                    s.Constant(RHI::InputName("g_TonemapEnabled"), tonemap != nullptr ? 1u : 0u);
+                    s.Constant(RHI::InputName("g_LookContrast"), look.m_contrast);
+                    s.Constant(RHI::InputName("g_LookSaturation"), look.m_saturation);
+                    s.Constant(RHI::InputName("g_LookGreyscale"), look.m_greyscale ? 1u : 0u);
+                }
+
                 s.Sampler(RHI::InputName("g_LinearSampler"),
                     RHI::SamplerState::Create(RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
-
                 s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
                 s.Close();
             })

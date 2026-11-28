@@ -50,6 +50,7 @@ namespace Spark::Render
         float    m_motionRejectionPixels = 128.0f;
         float    m_depthRejectionBias    = 0.001f;
         uint32_t m_jitterSamples         = 8;
+        bool     m_resetColorHistory     = false;
     };
 
     //! The view runs bloom: the BloomComponent resolved for its camera (its own, else the

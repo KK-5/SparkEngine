@@ -21,6 +21,7 @@
 struct ScopeParameters
 {
     uint viewIndex;
+    uint showNormals;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -28,6 +29,8 @@ struct ScopeParameters
 // Per-pass inputs (space2 = per-pass tier), declared by TonemapPass's Scope.
 Texture2D<float4> g_SceneColor    : register(t0, space2);
 Texture2D<float4> g_Bloom         : register(t1, space2);   // BloomPass's glow, half the render size
+Texture2D<float4> g_GBufferNormal : register(t2, space2);
+Texture2D<float>  g_SceneDepth    : register(t3, space2);
 SamplerState      g_LinearSampler : register(s0, space2);
 
 cbuffer TonemapParams : register(b0, space2)
@@ -83,6 +86,15 @@ float4 PSMain(VSOutput input) : SV_Target0
     const ViewData view = GetView(g_Scope.viewIndex);
 
     int3 px = int3(int2(input.position.xy - view.viewRectMin.xy + view.inputViewRectMin.xy), 0);
+    [branch]
+    if (g_Scope.showNormals != 0)
+    {
+        // The GBuffer already encodes world-space shading normals into [0, 1].
+        // Reversed-Z clears to zero, where there is no surface normal to display.
+        const float3 normalColor = g_SceneDepth.Load(px) > 0.0 ? g_GBufferNormal.Load(px).rgb : 0.0;
+        return float4(normalColor, 1.0);
+    }
+
     float3 hdr = g_SceneColor.Load(px).rgb * g_SceneWeight;
 
     // Uniform across the draw. Without bloom g_Bloom is not bound, so it must not be read.

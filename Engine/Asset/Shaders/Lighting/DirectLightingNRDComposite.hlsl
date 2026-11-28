@@ -6,15 +6,13 @@ struct ScopeParameters
     uint viewIndex;
     float nrdDenoisingRange;
     uint2 nrdRectSize;
+    uint useDenoisedLighting;
 };
 #include <Shaders/ScopeBindings.hlsli>
 
 Texture2D<float4> g_NRDDiffuse : register(t4, space2);
 Texture2D<float4> g_NRDSpecular : register(t5, space2);
 Texture2D<float> g_LightingViewZ : register(t6, space2);
-
-// Show raw direct lighting on the left and RELAX on the right when enabled.
-static const bool kCompareRawAndDenoisedLighting = false;
 
 float4 VSMain(uint vertexId : SV_VertexID) : SV_Position
 {
@@ -28,7 +26,7 @@ float4 PSMain(float4 position : SV_Position) : SV_Target0
 
     // NRD can leave pixels outside the active rect or denoising range unwritten.
     [branch]
-    if ((!kCompareRawAndDenoisedLighting || uint(pixel.x) >= g_Scope.nrdRectSize.x / 2u)
+    if (g_Scope.useDenoisedLighting != 0
         && all(uint2(pixel) < g_Scope.nrdRectSize)
         && g_LightingViewZ.Load(location) < g_Scope.nrdDenoisingRange)
     {

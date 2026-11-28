@@ -395,8 +395,8 @@ namespace Editor
         };
 
         constexpr ViewModeOption kViewModeOptions[] = {
-            {Icons::Icon::ViewLit,        "Lit(Denoising)", ViewportRenderMode::LitDenoising},
             {Icons::Icon::ViewLit,        "Lit",            ViewportRenderMode::Lit},
+            {Icons::Icon::ViewLit,        "Lit(Noising)",   ViewportRenderMode::LitNoising},
             {Icons::Icon::ViewUnlit,      "Unlit",          std::nullopt},
             {Icons::Icon::ViewWireframe,  "Wireframe",      std::nullopt},
             {Icons::Icon::ViewNormal,     "Normals",        ViewportRenderMode::Normals},

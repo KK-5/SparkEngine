@@ -43,6 +43,7 @@ cbuffer TemporalAAParams : register(b0, space2)
 {
     uint  g_TemporalAAHistoryValid;
     uint  g_PreviousDepthValid;
+    uint  g_ResetColorHistory;
     float g_TemporalAAMinVarianceGamma;
     float g_TemporalAAMaxVarianceGamma;
     float g_TemporalAAMotionRejectionPixels; // pixels/frame at 1080p
@@ -332,7 +333,7 @@ float4 TemporalAA(int2 px)
     const float motionConfidence = saturate(1.0 - sqrt(longestMotionSquared) / motionLimit);
     const float2 viewUV = TemporalBufferPixelToViewUV(view, float2(px) + 0.5);
     const float2 historyUV = ReprojectTemporalHistoryUV(viewUV, motionSurface.Velocity.xy);
-    bool historyValid = g_TemporalAAHistoryValid != 0 && g_PreviousDepthValid != 0
+    bool historyValid = g_ResetColorHistory == 0 && g_TemporalAAHistoryValid != 0 && g_PreviousDepthValid != 0
                      && view.temporalHistoryValid != 0 && centerMotionValid
                      && motionConfidence > 0.0 && IsTemporalViewUVValid(historyUV);
     float edgeStrength = 0.0;

@@ -261,6 +261,9 @@ namespace Spark::Render
             }
             const RHI::RHIHandle mainView   = mainRef->m_view.Get();
             const RHI::RHIHandle outputView = outputRef->m_view.Get();
+            const auto* previousSettings = rhiCtx->TryGet<ViewportRenderSettings>(mainView);
+            const bool lightingSourceChanged = previousSettings
+                && previousSettings->UsesDenoisedLighting() != viewportSettings.UsesDenoisedLighting();
             rhiCtx->AddOrReplace<ViewportRenderSettings>(mainView, viewportSettings);
             rhiCtx->AddOrReplace<ViewportRenderSettings>(outputView, viewportSettings);
             if (!hadMainView)
@@ -278,8 +281,13 @@ namespace Spark::Render
             // Jitter only pays off with something accumulating it.
             if (const auto* taa = world->TryGet<AntiAliasing::TemporalAAComponent>(e))
             {
-                const ViewTemporalAA validated = ValidateTemporalAA(*taa);
-                view.m_jitter = TemporalJitter(time.m_frameNumber, validated.m_jitterSamples, renderSize);
+                ViewTemporalAA validated = ValidateTemporalAA(*taa);
+                validated.m_resetColorHistory = lightingSourceChanged;
+                // Normals presents the GBuffer directly and needs a stable raster sample grid.
+                if (viewportSettings.m_mode != ViewportRenderMode::Normals)
+                {
+                    view.m_jitter = TemporalJitter(time.m_frameNumber, validated.m_jitterSamples, renderSize);
+                }
                 rhiCtx->AddOrReplace<ViewTemporalAA>(mainView, validated);
             }
             else if (rhiCtx->Has<ViewTemporalAA>(mainView))

@@ -115,6 +115,7 @@ namespace Spark::Render
                 s.Constant(RHI::InputName("g_TemporalAAMaxVarianceGamma"), settings->m_maxVarianceGamma);
                 s.Constant(RHI::InputName("g_TemporalAAMotionRejectionPixels"), settings->m_motionRejectionPixels);
                 s.Constant(RHI::InputName("g_TemporalAADepthRejectionBias"), settings->m_depthRejectionBias);
+                s.Constant(RHI::InputName("g_ResetColorHistory"), settings->m_resetColorHistory ? 1u : 0u);
 
                 s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
                 s.Close();
