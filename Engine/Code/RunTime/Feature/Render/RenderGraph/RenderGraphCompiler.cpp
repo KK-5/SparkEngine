@@ -1999,10 +1999,16 @@ namespace Spark::Render
                         info.m_debugName           = name;
 
                         RHI::Image* image = pool.CreateImage(info, life.CreateFence());
+                        if (!image)
+                        {
+                            LOG_ERROR("[RenderGraphCompiler] Transient image allocation failed for '{}' "
+                                "(name hash 0x{:X}, extent {}x{}x{}, format {}, bind flags 0x{:X}).",
+                                name.GetCStr(), name.GetHash(),
+                                desc.m_size.m_width, desc.m_size.m_height, desc.m_size.m_depth,
+                                static_cast<uint32_t>(desc.m_format), static_cast<uint32_t>(desc.m_bindFlags));
+                            break;
+                        }
                         image->SetName(name);
-                        ASSERT(image != nullptr,
-                            "TransientResourcePool::CreateImage returned null for '{}'.",
-                            name.GetCStr());
 
                         rhiContext.Add<BackingImage>(ev.m_resource, BackingImage{ image });
                     }
@@ -2018,10 +2024,15 @@ namespace Spark::Render
                         info.m_debugName  = name;
 
                         RHI::Buffer* buffer = pool.CreateBuffer(info, life.CreateFence());
+                        if (!buffer)
+                        {
+                            LOG_ERROR("[RenderGraphCompiler] Transient buffer allocation failed for '{}' "
+                                "(name hash 0x{:X}, size {} bytes, alignment {}, bind flags 0x{:X}).",
+                                name.GetCStr(), name.GetHash(),
+                                desc.m_byteCount, desc.m_alignment, static_cast<uint32_t>(desc.m_bindFlags));
+                            break;
+                        }
                         buffer->SetName(name);
-                        ASSERT(buffer != nullptr,
-                            "TransientResourcePool::CreateBuffer returned null for '{}'.",
-                            name.GetCStr());
 
                         rhiContext.Add<BackingBuffer>(ev.m_resource, BackingBuffer{ buffer });
                     }
