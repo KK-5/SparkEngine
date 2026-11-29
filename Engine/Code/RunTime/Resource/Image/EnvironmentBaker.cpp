@@ -626,6 +626,8 @@ namespace Spark::Resource
             in->SetView(0, cubeView.get());
         }
         {
+            // These bindings persist across bakes, while each bake provides new image views.
+            m_bindings->MarkDirty();
             RHI::ShaderInputCompiler& compiler = m_factory->AcquireShaderInputCompiler(*m_device);
             compiler.Compile(*m_bindings);
         }

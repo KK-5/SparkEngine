@@ -135,7 +135,7 @@ namespace Spark::Render
         }
 
         // Signal packing keeps the full-resolution lighting inputs and NRD targets live together.
-        constexpr uint64_t transientImageBudgetInBytes = SPARK_WITH_NRD ? 384ull * 1024 * 1024 : 0;
+        constexpr uint64_t transientImageBudgetInBytes = SPARK_WITH_NRD ? 416ull * 1024 * 1024 : 0;
         if (!m_renderGraph.Init(*device, transientImageBudgetInBytes))
         {
             LOG_ERROR("[RenderSystem] RenderGraph init failed.");

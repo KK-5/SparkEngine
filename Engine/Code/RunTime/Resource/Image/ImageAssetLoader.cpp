@@ -230,11 +230,6 @@ static UniquePtr<AssetData> DecodeSvg(
 
         ktxTexture_Destroy(ktxTexture(tex));
 
-        LOG_INFO("[ImageAssetLoader] {}: {}x{}, {} mips, {} slices, cube={}, format={}, {}B "
-                 "(already compiled)",
-                 path.c_str(), result->m_width, result->m_height, result->m_mipLevels,
-                 result->m_arrayLayers, result->IsCubemap(),
-                 static_cast<int>(result->m_format), result->m_textureBytes.size());
         return result;
     }
 

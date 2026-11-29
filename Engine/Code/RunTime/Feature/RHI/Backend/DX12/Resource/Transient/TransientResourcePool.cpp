@@ -225,6 +225,32 @@ namespace Spark::RHI::DX12
         }
     }
 
+    uint32_t TransientResourcePool::FindBestAliasSlot(
+        const HeapBucket& bucket,
+        const D3D12_RESOURCE_ALLOCATION_INFO& allocationInfo,
+        const RHI::TransientAllocationFence& allocFence)
+    {
+        uint32_t bestSlot = InvalidPlacementIndex;
+        uint64_t bestSize = eastl::numeric_limits<uint64_t>::max();
+        for (uint32_t slot = 0; slot < bucket.m_chainTails.size(); ++slot)
+        {
+            const Placement& tail = bucket.m_placements[bucket.m_chainTails[slot]];
+            if (tail.m_size < bestSize &&
+                tail.m_size >= allocationInfo.SizeInBytes &&
+                IsAligned(tail.m_offset, allocationInfo.Alignment) &&
+                CanTakeOver(tail.m_discard, allocFence))
+            {
+                bestSlot = slot;
+                bestSize = tail.m_size;
+                if (bestSize == allocationInfo.SizeInBytes)
+                {
+                    break;
+                }
+            }
+        }
+        return bestSlot;
+    }
+
     RHI::Image* TransientResourcePool::CreateImageInternal(
         const RHI::TransientImageCreateInfo& createInfo,
         const RHI::TransientAllocationFence& allocFence)
@@ -239,24 +265,7 @@ namespace Spark::RHI::DX12
         const size_t descHash = HashResourceDesc(resourceDesc);
         constexpr bool isImage = true;
 
-        uint32_t bestChainSlot = InvalidPlacementIndex;
-        uint32_t index = 0;
-        for (auto& tailIndex : bucket.m_chainTails)
-        {
-            const Placement& tail = bucket.m_placements[tailIndex];
-
-            if (CanTakeOver(tail.m_discard, allocFence) &&
-                tail.m_size >= allocationInfo.SizeInBytes &&
-                IsAligned(tail.m_offset, allocationInfo.Alignment)
-                )
-            {
-                // TODO: best-fit
-                bestChainSlot = index;
-                break;
-            }
-            ++index;
-        }
-
+        const uint32_t bestChainSlot = FindBestAliasSlot(bucket, allocationInfo, allocFence);
         const uint32_t newIndex = static_cast<uint32_t>(bucket.m_placements.size());
 
         RHI::ResourceState initialState = InitialState(nullptr, allocFence);
@@ -441,24 +450,7 @@ namespace Spark::RHI::DX12
         const size_t descHash = HashResourceDesc(resourceDesc);
         constexpr bool isImage = false;
 
-        uint32_t bestChainSlot = InvalidPlacementIndex;
-        uint32_t index = 0;
-        for (auto& tailIndex : bucket.m_chainTails)
-        {
-            const Placement& tail = bucket.m_placements[tailIndex];
-
-            if (CanTakeOver(tail.m_discard, allocFence) &&
-                tail.m_size >= allocationInfo.SizeInBytes &&
-                IsAligned(tail.m_offset, allocationInfo.Alignment)
-                )
-            {
-                // TODO: best-fit
-                bestChainSlot = index;
-                break;
-            }
-            ++index;
-        }
-
+        const uint32_t bestChainSlot = FindBestAliasSlot(bucket, allocationInfo, allocFence);
         const uint32_t newIndex = static_cast<uint32_t>(bucket.m_placements.size());
 
         RHI::ResourceState initialState = InitialState(nullptr, allocFence);

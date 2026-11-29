@@ -99,6 +99,11 @@ namespace Spark::RHI::DX12
         void ResetBucket(HeapBucket& bucket);
         void DestroyBucket(HeapBucket& bucket);
 
+        static uint32_t FindBestAliasSlot(
+            const HeapBucket& bucket,
+            const D3D12_RESOURCE_ALLOCATION_INFO& allocationInfo,
+            const RHI::TransientAllocationFence& allocFence);
+
         // m_allowCommittedFallback=true
         RHI::Image*  CreateCommittedImage(
             const RHI::TransientImageCreateInfo& createInfo,

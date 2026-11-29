@@ -864,11 +864,6 @@ namespace Spark::Render
             }
             state.m_textures = eastl::move(replacement);
         }
-        if (restart)
-        {
-            LOG_INFO("[NRDSystem] Prepared {} NRD dispatches for MainView {}x{} after restart.",
-                count, settings.rectSize[0], settings.rectSize[1]);
-        }
 
         state.m_dispatches = eastl::span<const nrd::DispatchDesc>(dispatches, count);
         state.m_lastView = mainView;
