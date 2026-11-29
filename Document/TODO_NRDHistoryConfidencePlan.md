@@ -54,15 +54,50 @@ C++ 按固定偏移打包，初始化所有上传字节，并用 `sizeof` 和 `o
 
 ## 3. 表面配对和光源样本历史
 
-复用 `ResolvedVelocity`、上一帧相机数据和历史深度，在两帧中定位同一个接收表面点，并验证对应关系。复测使用目标帧的表面位置，可以沿用被选中样本一侧的着色属性，以减少像素中心和 jitter 差异引入的误报。置信度 pass 自己声明历史深度的读取依赖，关闭 TAA 时也能使用这条路径。 [时域历史验证](TODO_TemporalHistoryValidationPlan.md) · [RTXDI 表面重建](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/DenoisingPasses/ComputeGradients.hlsl#L101-L127)
+本步的交付是可跨帧读取的光源样本和通过验证的表面配对。以下为评审基准，尚未接入代码。
 
-在直射光 pass 中增加光源样本记录，包含 `g_Lights` 的稳定槽号、灯面采样坐标和该样本自身的 diffuse/specular 贡献。网格样本用三角形索引和重心坐标指定采样点。在合并 GGX 分支之前记录光源分支，本帧写入的记录在下一帧供读取。可复用现有的历史资源机制。 [双样本直射光方案](TODO_DirectLightingMISPlan.md) · [直射光估计器](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli)
+### 光源样本记录
+
+在直射光 pass 的光源采样分支中记录样本，并在合并 GGX 前取得该分支自己的 diffuse 和 specular 贡献。现有 `LightSampleLocation` 已经携带重建光源采样点所需的数据。 [双样本直射光方案](TODO_DirectLightingMISPlan.md) · [采样数据](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L15-L22) · [直射光估计器](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L61-L122)
+
+| 数据 | 记录约定 |
+| --- | --- |
+| 光源身份 | `g_Lights` 的稳定槽号。槽 `0` 有效，可用 `INVALID_LIGHT_SLOT` 表示没有样本。 |
+| 采样位置 | 矩形灯和有角半径的方向光保存二维灯面采样坐标，点光和聚光用槽号定位。发光网格保存三角形索引和两个重心分量。 |
+| 样本贡献 | 分别记录该光源样本的 diffuse 和 specular 贡献。两路线性亮度是供选样和梯度计算使用的候选格式，精度随第 4 步的贡献定义一起验证。 |
+
+采样成功后先保留样本身份，再做接收面、BRDF 和可见性判断。有效样本被挡时保留位置，贡献写零。样本记录复用直射光已有的查询结果。现有估计器的两路贡献都除以光源选择 PMF 与灯内采样 PDF 的乘积，specular 还乘以 MIS 权重。缓存贡献的定义要和第 4 步的复测公式一起确定。 [光源分支的提前退出和贡献计算](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L65-L122)
+
+### 公共时域几何验证
+
+把重投影和历史深度判断放到公共阶段，供 TAA、光照复测和后续时域累积复用。公共结果要能定位**实际验证过的历史位置**，同时给出几何有效性。消费者在同一个视图和坐标约定下使用这份结果。 [重投影工具](../Engine/Asset/Shaders/Lib/Temporal/TemporalReprojection.hlsli) · [时域历史验证](TODO_TemporalHistoryValidationPlan.md)
+
+- 公共阶段读取 `ResolvedVelocity`、当前 `SceneDepth` 和视图数据，并通过 `ReadPreviousImage` 声明历史 `SceneDepth`。检查深度历史的 `BindValid`、运动有效位、坐标边界和 `temporalHistoryValid`。用各当前深度样本自己的 `currentViewZ + ResolvedVelocity.z` 预测上一帧线性深度，再用上一帧投影参数解码历史深度。公共阶段随消费者启用，光照复测在关闭 TAA 时也能使用。 [历史图像读取示例](../Engine/Code/RunTime/Feature/Render/Feature/TemporalAA/TemporalAAPass.cpp#L99-L107)
+- 以现有 TAA 行为作为迁移基准。沿用邻域运动代表像素的选择、当前和历史各自的 `2×2` 深度范围，以及天空深度处理。几何结果提供 TAA 实际采用的上一帧无 jitter 历史 UV、几何通过状态和颜色裁剪所需的 `edgeStrength`，并保留运动代表像素的信息。用上一帧 jitter 从历史 UV 推导上一帧光栅位置。具体输出布局结合显存和带宽确定。 [TAA 深度判断](../Engine/Asset/Shaders/TemporalAA/TemporalAA.hlsl#L184-L267) · [TAA 运动选择和历史 UV](../Engine/Asset/Shaders/TemporalAA/TemporalAA.hlsl#L305-L343)
+- TAA 接入公共结果后，直接消费已验证的历史 UV 和 `edgeStrength`，省掉内部的重复深度判断。颜色历史的资源有效位、重置、运动权重、颜色裁剪和混合仍由 TAA 处理。完成几何验证后，可用有有效观测的光照置信度进一步降低灯光变化区域的历史权重。 [TAA 历史读取和混合](../Engine/Asset/Shaders/TemporalAA/TemporalAA.hlsl#L328-L364)
+
+### 光源样本配对和历史读取
+
+- 光照复测以公共几何验证通过为前提，再检查被选接收点和保存的旧探针是否对应。邻域选出的运动代表像素可能与接收点分属不同表面，轮廓处需要检查接收点本身的对应关系。若历史只保留稀疏探针，记录其实际光栅位置，并检查它与重投影落点的距离及深度一致性。
+- 光照历史读端独立声明样本图的 `ReadPreviousImage`，检查样本图的 `BindValid` 和样本有效性。首帧、视图重置、尺寸变化或历史缺失时，本帧仍可生成新记录。没有匹配的旧探针时，该位置缺少有效光照观测，公共几何结果仍可供 TAA 使用。
+
+### 选样密度与显存预算
+
+RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对候选的亮度。Spark 的历史密度和 GPU 布局仍待确定。每块保留一条记录可作为低显存候选，需测量亮点和窄阴影覆盖率、运动时的配对成功率，以及压缩记录所需的临时显存和带宽。光照前预选像素会限制着色后可比较的候选范围，需单独验证这一取舍。 [RTXDI 的块内选样](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/DenoisingPasses/ComputeGradients.hlsl#L32-L79)
+
+按 Spark 当前纹理格式计算，4K 下保留一帧全分辨率着色法线、材质和底色约需 95 MiB，加上几何法线和阴影起点偏移合计约 190 MiB，深度另计。这是原始格式估算。旧着色属性的保存方式需结合探针密度和 GPU capture 决定。 [Spark GBuffer 格式](../Engine/Code/RunTime/Feature/Render/Feature/GBuffer/GBufferPass.cpp#L49-L55)
+
+第 3 步验收检查现有直射光输出是否一致，并在 GPU capture 中核对光源槽号、采样坐标、零贡献样本和配对位置。TAA 迁移前后对比实际历史 UV、几何接受结果和 `edgeStrength`。覆盖首帧、关闭 TAA、尺寸变化、静态场景、物体轮廓及相机和物体运动。
 
 ## 4. 双向复测和时域梯度
 
-在直射光之后生成低分辨率梯度。对通过表面验证的候选，比较两帧缓存的贡献，选择较强的一侧。若选中旧样本，使用本帧灯光与 TLAS 复测。若选中本帧样本，使用上一帧灯光与 TLAS 复测。光源确实只存在于其中一帧时，缺失侧的贡献按零处理。
+在直射光之后生成低分辨率梯度。对通过表面验证的候选，比较两帧缓存的贡献，选择较强的一侧。以 RTXDI 为验证基准，沿用**被选中样本来源帧**的着色属性，在另一帧重建接收点的世界位置，再用目标帧的灯光与 TLAS 做一次跨帧评估。用复测结果与来源帧缓存的贡献求差。目标帧确实没有该光源时，目标帧贡献按零处理。 [RTXDI 表面重建与复测](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/DenoisingPasses/ComputeGradients.hlsl#L101-L149)
 
-缓存与复测使用一致的贡献定义，避免光源选择概率或 MIS 权重的变化形成虚假的光照梯度。分别记录 diffuse 和 specular 的贡献差与参考亮度，供后续滤波。 [RTXDI 梯度实现](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/DenoisingPasses/ComputeGradients.hlsl)
+缓存与复测使用一致的贡献定义，避免光源选择概率或 MIS 权重的变化形成虚假的光照梯度。保留面积光随距离和灯面朝向变化的几何换算。分别记录 diffuse 和 specular 的贡献差与参考亮度，供后续滤波。 [采样 PDF 的几何换算](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L102-L125) · [RTXDI 梯度计算](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/DenoisingPasses/ComputeGradients.hlsl#L128-L142)
+
+着色历史的格式随复测支持的着色模型确定。当前 `DefaultLit` 的字段只能描述现有 BRDF，自定义材质可能需要切线、额外粗糙度或其他输入。两边统一用本帧材质并复用旧可见性属于待验证的备选。Spark 的光源分支可能在 BRDF 为零时提前返回，届时历史可见性未知，零贡献无法提供复测所需的可见性。 [当前材质输入](../Engine/Asset/Shaders/Lighting/DirectLighting.hlsl#L77-L86) · [可见性查询前的退出条件](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L68-L96)
+
+发光网格换几何范围或发光纹理会换槽，旧槽目前与删灯一样写成 `Invalid`。落实第 2 步的复测约定时，需要区分资源替换和真关灯，并验证旧几何与纹理的可读性。 [发光网格换槽](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L350-L375) · [旧槽更新](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L467-L478)
 
 ## 5. 置信度滤波和 RELAX 输入
 
@@ -70,7 +105,7 @@ C++ 按固定偏移打包，初始化所有上传字节，并用 `sizeof` 和 `o
 
 ## 实施时确定的细节
 
-样本记录格式、采样密度、贡献计算公式和滤波参数，在接入时结合现有接口和 GPU capture 确定。
+滤波参数在接入时结合 GPU capture 和静态场景的误触发结果确定。
 
 ## 验收
 
