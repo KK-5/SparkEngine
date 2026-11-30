@@ -4,6 +4,9 @@
 // neighbourhood depth rejection and recursive history weight. Adaptations are
 // documented in Document/TODO_TemporalHistoryValidationPlan.md, section 7.
 //
+// Geometry acceptance is the shared stage in Lib/Temporal/TemporalHistoryValidation.hlsli;
+// this file owns the colour history: statistics, clipping, blending and the recursive weight.
+//
 // Copyright (c) 2019-2020, Intel Corporation
 // Copyright (c) 2013-2015 Microsoft
 // Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -23,7 +26,7 @@
 // SOFTWARE.
 
 #include <Shaders/Lib/Color.hlsli>
-#include <Shaders/Lib/Temporal/TemporalReprojection.hlsli>
+#include <Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli>
 
 struct ScopeParameters
 {
@@ -49,12 +52,6 @@ cbuffer TemporalAAParams : register(b0, space2)
     float g_TemporalAAMaxVarianceGamma;
     float g_TemporalAAMotionRejectionPixels; // pixels/frame at 1080p
     float g_TemporalAADepthRejectionBias;   // fraction of the previous far viewZ, as in MiniEngine
-};
-
-static const int2 kNeighbourOffsets[9] = {
-    int2(-1, -1), int2(0, -1), int2(1, -1),
-    int2(-1,  0), int2(0,  0), int2(1,  0),
-    int2(-1,  1), int2(0,  1), int2(1,  1),
 };
 
 static const float kMaxEdgeClipRelaxation = 0.25;
@@ -150,118 +147,6 @@ float4 SampleHistory(ViewData view, float2 viewUV, int2 minPx, int2 maxPx)
          + (0.5 * (left + bottom) * w0.x + bottom * w12.x + 0.5 * (right + bottom) * w3.x) * w3.y;
 }
 
-struct TemporalSurface
-{
-    int2 Pixel;
-    float DeviceZ;
-    float4 Velocity;
-};
-
-bool IsSurfaceMotionValid(TemporalSurface surface)
-{
-    // GBuffer/VelocityResolve provide valid depth and finite depth motion. Read
-    // their invalid-motion sentinel and A flag instead of revalidating the data.
-    return IsTemporalMotionValid(surface.Velocity.xy)
-        && (surface.DeviceZ == 0.0 || surface.Velocity.w > 0.5);
-}
-
-float ExpectedPreviousViewZ(ViewData view, TemporalSurface surface, float previousFarViewZ)
-{
-    // Sky carries rotation-only RG, with no finite depth motion in B/A.
-    return surface.DeviceZ == 0.0
-        ? previousFarViewZ
-        : ConvertFromDeviceZ(view, surface.DeviceZ) + surface.Velocity.z;
-}
-
-// Intel's nearest-current / farthest-previous depth envelope, adapted to our B
-// depth motion. Each current sample predicts its own previous Z before taking
-// the minimum. Both 2x2 footprints follow the unjittered output/history grid,
-// comparing local coverage rather than the jittered centre's surface identity.
-bool ValidateHistoryDepth(ViewData view, TemporalSurface surface, float2 historyUV,
-                          int2 minPx, int2 maxPx, out float edgeStrength)
-{
-    edgeStrength = 0.0;
-    const float2 outputUV = TemporalBufferPixelToViewUV(view, float2(surface.Pixel) + 0.5);
-    const float2 currentDepthUV = outputUV + TemporalNDCToUVDelta(view.temporalAAJitter.xy);
-    const float2 previousDepthUV = historyUV + TemporalNDCToUVDelta(view.temporalAAJitter.zw);
-    if (!IsTemporalViewUVValid(previousDepthUV))
-    {
-        return false;
-    }
-
-    // MiniEngine's bias is in viewZ / farZ. The main view has a finite far clip.
-    // Sky uses this same far depth instead of a separate point-validity test.
-    const float previousFarViewZ = ConvertFromDeviceZ(view.prevInvDeviceZToViewZ, 0.0);
-    const float2 currentPosition = view.viewRectMin.xy + currentDepthUV * view.viewSizeAndInvSize.xy;
-    const int2 currentBasePx = int2(floor(currentPosition - 0.5));
-
-    // The centre is always inside this 2x2 footprint for our +/- half-pixel
-    // jitter, and the caller has checked its motion validity. It supplies the
-    // initial candidate; invalid neighbours cannot contribute depth motion.
-    float nearestViewZ = ExpectedPreviousViewZ(view, surface, previousFarViewZ);
-    float farthestPredictedViewZ = nearestViewZ;
-    float nearestDepthError = surface.DeviceZ == 0.0 ? 0.0 : VelocityDepthQuantizationError(surface.Velocity.z);
-    [unroll]
-    for (int y = 0; y < 2; ++y)
-    {
-        [unroll]
-        for (int x = 0; x < 2; ++x)
-        {
-            const int2 samplePx = clamp(currentBasePx + int2(x, y), minPx, maxPx);
-            if (any(samplePx != surface.Pixel))
-            {
-                TemporalSurface candidate;
-                candidate.Pixel = samplePx;
-                candidate.DeviceZ = g_Depth.Load(int3(samplePx, 0));
-                candidate.Velocity = g_Velocity.Load(int3(samplePx, 0));
-                if (IsSurfaceMotionValid(candidate))
-                {
-                    const float expectedViewZ = ExpectedPreviousViewZ(view, candidate, previousFarViewZ);
-                    farthestPredictedViewZ = max(farthestPredictedViewZ, expectedViewZ);
-                    if (expectedViewZ < nearestViewZ)
-                    {
-                        nearestViewZ = expectedViewZ;
-                        nearestDepthError = candidate.DeviceZ == 0.0
-                            ? 0.0 : VelocityDepthQuantizationError(candidate.Velocity.z);
-                    }
-                }
-            }
-        }
-    }
-
-    const float2 previousPosition = view.viewRectMin.xy + previousDepthUV * view.viewSizeAndInvSize.xy;
-    const int2 previousBasePx = int2(floor(previousPosition - 0.5));
-    float nearestHistoryViewZ = previousFarViewZ;
-    float farthestViewZ = 0.0;
-    [unroll]
-    for (int y = 0; y < 2; ++y)
-    {
-        [unroll]
-        for (int x = 0; x < 2; ++x)
-        {
-            // Match the reference clamp sampler within this view's rectangle.
-            const int2 samplePx = clamp(previousBasePx + int2(x, y), minPx, maxPx);
-            const float previousDeviceZ = g_PreviousDepth.Load(int3(samplePx, 0));
-            // Reversed device Z=0 maps to the finite far clip and participates
-            // in the envelope, matching the reference normalized depth buffer.
-            const float previousViewZ = ConvertFromDeviceZ(view.prevInvDeviceZToViewZ, previousDeviceZ);
-            nearestHistoryViewZ = min(nearestHistoryViewZ, previousViewZ);
-            farthestViewZ = max(farthestViewZ, previousViewZ);
-        }
-    }
-
-    const float bias = g_TemporalAADepthRejectionBias * previousFarViewZ + nearestDepthError;
-
-    // The edge can be missing from either footprint in one jitter phase.
-    // Measure the relative depth span on both frames to keep it detectable.
-    // The predicted depth can round to zero when a large FP16 B cancels viewZ.
-    const float currentSpan = farthestPredictedViewZ > 0.0
-        ? (farthestPredictedViewZ - nearestViewZ) / farthestPredictedViewZ : 0.0;
-    const float historySpan = 1.0 - nearestHistoryViewZ / farthestViewZ;
-    edgeStrength = smoothstep(0.02, 0.10, max(currentSpan, historySpan));
-    return nearestViewZ <= farthestViewZ + bias;
-}
-
 float4 EncodeResult(float3 perceptualColor, float historyWeight)
 {
     return float4(FromPerceptual(perceptualColor), historyWeight);
@@ -270,19 +155,11 @@ float4 EncodeResult(float3 perceptualColor, float historyWeight)
 float4 TemporalAA(int2 px)
 {
     const ViewData view = GetView(g_Scope.viewIndex);
-    const int2 minPx = int2(view.viewRectMin.xy);
-    const int2 maxPx = min(minPx + int2(view.viewSizeAndInvSize.xy), int2(view.bufferSizeAndInvSize.xy)) - 1;
+    int2 minPx;
+    int2 maxPx;
+    TemporalViewPixelBounds(view, minPx, maxPx);
 
-    TemporalSurface surface;
-    surface.Pixel = px;
-    surface.DeviceZ = g_Depth.Load(int3(px, 0));
-    surface.Velocity = g_Velocity.Load(int3(px, 0));
-    TemporalSurface motionSurface = surface;
-    const bool centerMotionValid = IsSurfaceMotionValid(surface);
-    const float2 centerMotionPixels = TemporalNDCToUVDelta(surface.Velocity.xy) * view.viewSizeAndInvSize.xy;
-    float longestMotionSquared = centerMotionValid
-        ? dot(centerMotionPixels, centerMotionPixels) : 0.0;
-    float neighbourhoodMotionSquared = longestMotionSquared;
+    const TemporalSurface surface = LoadTemporalSurface(g_Depth, g_Velocity, px);
 
     const float3 current = LoadCurrentColor(px);
     float3 moment1 = 0.0;
@@ -291,69 +168,48 @@ float4 TemporalAA(int2 px)
     [unroll]
     for (int i = 0; i < 9; ++i)
     {
-        const int2 samplePx = clamp(px + kNeighbourOffsets[i], minPx, maxPx);
+        const int2 samplePx = clamp(px + kTemporalNeighbourOffsets[i], minPx, maxPx);
         const float3 color = i == 4 ? current : LoadCurrentColor(samplePx);
         const float3 colorYCoCg = RGBToYCoCg(color);
         moment1 += colorYCoCg;
         moment2 += colorYCoCg * colorYCoCg;
-        if (all(kNeighbourOffsets[i] != 0))
+        if (all(kTemporalNeighbourOffsets[i] != 0))
         {
             fallback += color;
-        }
-
-        if (centerMotionValid && i != 4)
-        {
-            TemporalSurface candidate;
-            candidate.Pixel = samplePx;
-            candidate.DeviceZ = g_Depth.Load(int3(samplePx, 0));
-            candidate.Velocity = g_Velocity.Load(int3(samplePx, 0));
-            if (IsSurfaceMotionValid(candidate))
-            {
-                const float2 motionPixels = TemporalNDCToUVDelta(candidate.Velocity.xy) * view.viewSizeAndInvSize.xy;
-                const float motionSquared = dot(motionPixels, motionPixels);
-                // Motion on either side of the edge should reduce relaxation.
-                neighbourhoodMotionSquared = max(neighbourhoodMotionSquared, motionSquared);
-                if ((candidate.DeviceZ == 0.0) == (surface.DeviceZ == 0.0) && motionSquared > longestMotionSquared)
-                {
-                    motionSurface = candidate;
-                    longestMotionSquared = motionSquared;
-                }
-            }
         }
     }
     // Reference no-history cross/diagonal filter only; valid pixels use the raw
     // centre sample, with no extra per-frame Gaussian reconstruction blur.
     fallback *= 0.2;
 
-    const float motionLimit = g_TemporalAAMotionRejectionPixels * (view.viewSizeAndInvSize.y / 1080.0);
-    const float motionConfidence = saturate(1.0 - sqrt(longestMotionSquared) / motionLimit);
-    const float2 viewUV = TemporalBufferPixelToViewUV(view, float2(px) + 0.5);
-    const float2 historyUV = ReprojectTemporalHistoryUV(viewUV, motionSurface.Velocity.xy);
-    bool historyValid = g_ResetColorHistory == 0 && g_TemporalAAHistoryValid != 0 && g_PreviousDepthValid != 0
-                     && view.temporalHistoryValid != 0 && centerMotionValid
-                     && motionConfidence > 0.0 && IsTemporalViewUVValid(historyUV);
-    float edgeStrength = 0.0;
+    // The 3x3 footprint is for colour stability; a per-surface consumer pairs with radius 0.
+    const TemporalMotionSelection motion = SelectTemporalMotion(
+        view, minPx, maxPx, surface, g_Depth, g_Velocity, 1u);
+    TemporalHistoryValidationSettings historySettings;
+    historySettings.HistoryResourcesValid =
+        g_ResetColorHistory == 0 && g_TemporalAAHistoryValid != 0 && g_PreviousDepthValid != 0;
+    historySettings.DepthRejectionBias = g_TemporalAADepthRejectionBias;
+    historySettings.MotionRejectionPixels = g_TemporalAAMotionRejectionPixels;
+    const TemporalHistoryValidation validation = ValidateTemporalHistory(
+        view, minPx, maxPx, surface, motion, g_Depth, g_Velocity, g_PreviousDepth, historySettings);
     [branch]
-    if (historyValid)
-    {
-        historyValid = ValidateHistoryDepth(view, surface, historyUV, minPx, maxPx, edgeStrength);
-    }
-    [branch]
-    if (!historyValid)
+    if (!validation.Valid)
     {
         return EncodeResult(fallback, 0.5);
     }
 
-    const float4 rawHistory = SampleHistory(view, historyUV, minPx, maxPx);
+    const float4 rawHistory = SampleHistory(view, validation.HistoryViewUV, minPx, maxPx);
     const float3 mean = moment1 * (1.0 / 9.0);
     const float3 sigma = sqrt(max(moment2 * (1.0 / 9.0) - mean * mean, 0.0));
+    const float motionConfidence = validation.MotionConfidence;
     const float gamma = lerp(g_TemporalAAMinVarianceGamma, g_TemporalAAMaxVarianceGamma,
                              motionConfidence * motionConfidence);
     const float3 history = ToPerceptual(rawHistory.rgb);
     const float3 clippedHistory = YCoCgToRGB(ClipHistoryColor(
         RGBToYCoCg(history), RGBToYCoCg(current), mean, sigma, gamma));
-    const float stillness = 1.0 - smoothstep(0.0, kEdgeClipMotionLimit * kEdgeClipMotionLimit, neighbourhoodMotionSquared);
-    const float clipRelaxation = kMaxEdgeClipRelaxation * edgeStrength * stillness;
+    const float stillness = 1.0 - smoothstep(0.0, kEdgeClipMotionLimit * kEdgeClipMotionLimit,
+                                             validation.Motion.NeighbourhoodMotionSquared);
+    const float clipRelaxation = kMaxEdgeClipRelaxation * validation.EdgeStrength * stillness;
     const float3 relaxedHistory = lerp(clippedHistory, history, clipRelaxation);
     const float weight = rawHistory.a * motionConfidence;
     const float nextWeight = saturate(rcp(2.0 - weight));

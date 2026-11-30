@@ -379,6 +379,28 @@ CPU 数学检查覆盖非零 view rect 原点、1 像素视图、4/8/16 点 Halt
 完全露出的背景及天空仍正确拒绝。这些只验证几何接受逻辑，不是用户实际场景的 GPU 或画面验证。
 代码未编译、未提交，静态闪烁与运动拖影需由用户回归验收。
 
+### 7.9 几何验证迁出为公共阶段（2026-11-30）
+
+T3 的几何接受逻辑已从 `TemporalAA.hlsl` 迁到 `Lib/Temporal/TemporalHistoryValidation.hlsli`，
+供 TAA、直射光历史复测和后续时域消费者共用：
+
+- `SelectTemporalMotion`：足迹运动代表像素。半径 `1` 为 TAA 的 3×3 最长运动基准，半径 `0` 只用
+  中心像素自身的运动，供逐表面消费者保证同一表面的对应关系，而不是借用邻面运动。
+- `ValidateTemporalDepthEnvelope`：§7.8 的当前/历史 `2×2` 包络，含天空按有限远裁面参与和 B 的
+  FP16 量化误差。
+- `ValidateTemporalHistory`：统一入口，先查调用方资源有效位（`BindValid` 与显式 reset）、
+  `temporalHistoryValid`、中心运动有效、运动拒绝和 UV 边界，再执行包络；输出 `HistoryViewUV`
+  （上一帧无 jitter）、`PreviousRasterViewUV`（上一帧光栅位置，逐像素历史记录的采样点）、
+  `EdgeStrength`、`MotionConfidence` 和运动代表像素。
+
+`TemporalReprojection.hlsli` 只补充 `TemporalViewPixelBounds`，仍不声明寄存器。
+TAA 改为消费该结果，颜色统计、颜色裁剪、混合和递推权重仍留在 TAA；未新增 pass、纹理、常量或 C++
+改动。`MotionRejectionPixels` 为 `0` 现在表示关闭运动拒绝，不再除零（旧值 `0` 实际等于拒绝全部历史）。
+§7.6 对照表中的 `ExpectedPreviousViewZ`、`ValidateHistoryDepth` 两行对应这里的公共函数，判定逻辑未变。
+
+`ps_6_6` / `vs_6_6` / `cs_6_6` 与 `-spirv` 均编译通过；`-Od` 下迁移前后的纹理读取、采样、
+View 字段读取和布尔一元运算次数一致，说明源级负载未变。画面与 `edgeStrength` 仍需按 §7.5 验收。
+
 ## 8. 后续消费者
 
 ### NRD
@@ -434,7 +456,9 @@ T1 仅用静态世界位置回投影的结果是中间验证里程碑，不能�
 ## 10. 预计改动位置
 
 - `Binding/View/ViewData.h`、`ViewData.hlsli`、`ViewComponents.h`、`ViewBindingSystem.cpp`：历史元数据与有效性。
-- `Lib/Temporal/TemporalReprojection.hlsli`：公共数学与几何验证工具。
+- `Lib/Temporal/TemporalReprojection.hlsli`：公共坐标工具与视图像素范围；不声明纹理。
+- `Lib/Temporal/TemporalHistoryValidation.hlsli`：公共几何验证（运动代表像素、深度包络、上一帧坐标），
+  纹理由调用方传入；见 §7.9。
 - `GBuffer.hlsl`、`GBufferPass.cpp`：补充表面深度运动，保持 RG 现有语义。
 - `Binding/Instance/InstanceData.h`、`InstanceData.hlsli`、`InstanceBindingSystem.cpp`：实例对应点历史有效性。
 - `Lib/Velocity.hlsli`、`VelocityResolve.hlsl`、`VelocityResolvePass.cpp`：运动契约、通道传递与天空处理。

@@ -1,5 +1,6 @@
 // Shared coordinate and geometry checks. Consumers own textures, filtering and
 // signal-specific history policy; no per-pass inputs are declared here.
+// The depth envelope built on these coordinates is in TemporalHistoryValidation.hlsli.
 #ifndef SPARK_LIB_TEMPORAL_REPROJECTION_HLSLI
 #define SPARK_LIB_TEMPORAL_REPROJECTION_HLSLI
 
@@ -24,6 +25,13 @@ float2 TemporalViewUVToBufferUV(ViewData view, float2 viewUV)
 bool IsTemporalViewUVValid(float2 viewUV)
 {
     return all(viewUV >= 0.0) && all(viewUV < 1.0);
+}
+
+// The pixels a consumer may read for this view: its rect, clipped to the buffer.
+void TemporalViewPixelBounds(ViewData view, out int2 minPx, out int2 maxPx)
+{
+    minPx = int2(view.viewRectMin.xy);
+    maxPx = min(minPx + int2(view.viewSizeAndInvSize.xy), int2(view.bufferSizeAndInvSize.xy)) - 1;
 }
 
 bool IsTemporalMotionValid(float2 velocity)
