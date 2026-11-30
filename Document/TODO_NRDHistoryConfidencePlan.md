@@ -121,6 +121,14 @@ RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对�
 
 发光网格换几何范围或发光纹理会换槽，旧槽目前与删灯一样写成 `Invalid`。落实第 2 步的复测约定时，需要区分资源替换和真关灯，并验证旧几何与纹理的可读性。 [发光网格换槽](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L350-L375) · [旧槽更新](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L467-L478)
 
+### 实现进展（2026-11-30）
+
+- 梯度 pass 已落地：`LightHistoryGradientPass` 在直射光之后、NRD 之前，按 2×2 块出半分辨率 `RGBA32F`，`xy` 为 diffuse / specular 的贡献差，`zw` 取两帧中较亮的一侧，作为后续归一化的分母。零参考亮度表示该块没有观测，滤波按中性置信度处理。探针密度和 RTXDI 的 3×3 stratum 不同，按当前决定先用 2×2。 [梯度 pass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp) · [梯度着色器](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl)
+- 每块扫描自己的全部记录（当前帧与上一帧各一条配对），按亮度选较强的一条，再在另一帧用那份 `LightData` 重建同一定位并求值。贡献定义与缓存一致：不含光源选择 PMF 与 MIS 权重，面积光保留距离和灯面朝向的换算。目标帧缺该槽或该类型时按零贡献处理，因此开灯、关灯、移动灯和改强度都能形成梯度；此时梯度与分母都等于缓存亮度，与参考实现在光源索引映射失败时的取值一致。
+- 第一版只做解析灯：发光网格样本直接跳过（需要几何与发光纹理快照），因此这些块没有观测。着色属性两侧都用本帧，接收点也用本帧世界位置，运动表面上相当于每帧位移量级的近似。
+- 尚未做：首版**不带射线**，可见性沿用来源帧，所以"移动遮挡物"这组还测不出来。补这一项需要上一帧 TLAS（第 1 步已构建）并沿两个方向各做一次跨帧阴影射线，同时把几何法线和阴影起点偏移接入。
+- 待接：空间滤波 + 映射到 `[0,1]` 的全分辨率 pass，然后替换 `NRDInput.hlsl` 的 `1.0`。探针块尺寸目前是 pass 内的常量，随滤波 pass 一起进 `DenoisingSettings`。
+
 ## 5. 置信度滤波和 RELAX 输入
 
 对梯度和参考亮度分别做空间滤波，再将相对变化映射到 `[0, 1]`。生成独立的 diffuse 和 specular 置信度，替换 RELAX 当前的共享常量输入。RELAX 的时域累积按上一帧的 UV 取置信度，输出坐标应符合这个约定。首帧、视图切换、尺寸变化或历史资源缺失时，沿用 RELAX 的重启或中性置信度路径。 [RTXDI 置信度转换](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Confidence.md#converting-the-gradients-into-confidence) · [NRD 输入契约](https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/Include/NRDDescs.h#L46-L55)
