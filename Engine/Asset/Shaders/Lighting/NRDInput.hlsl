@@ -17,7 +17,8 @@ RWTexture2D<float4> g_Diffuse : register(u0, space2);
 RWTexture2D<float4> g_Specular : register(u1, space2);
 RWTexture2D<float4> g_NormalRoughness : register(u2, space2);
 RWTexture2D<float4> g_Motion : register(u3, space2);
-RWTexture2D<float> g_HistoryConfidence : register(u4, space2);
+RWTexture2D<float> g_DiffConfidence : register(u4, space2);
+RWTexture2D<float> g_SpecConfidence : register(u5, space2);
 
 [numthreads(8, 8, 1)]
 void CSMain(uint3 dispatchThread : SV_DispatchThreadID)
@@ -28,11 +29,9 @@ void CSMain(uint3 dispatchThread : SV_DispatchThreadID)
         return;
     }
 
-    // Both inputs use neutral confidence until lighting gradients are available.
-    if (all(pixel == 0))
-    {
-        g_HistoryConfidence[pixel] = 1.0;
-    }
+    // Both signals keep the view's full history until lighting gradients replace this.
+    g_DiffConfidence[pixel] = 1.0;
+    g_SpecConfidence[pixel] = 1.0;
 
     const float4 diffuse = g_RawDiffuse[pixel];
     const float4 specular = g_RawSpecular[pixel];

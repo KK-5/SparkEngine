@@ -51,10 +51,9 @@ namespace Spark::Render
                 pass.CreateImage(NRDInputs::Specular, image(packedFloatFormat));
                 pass.CreateImage(NRDInputs::NormalRoughness, image(normalRoughnessFormat));
                 pass.CreateImage(NRDInputs::Motion, image(packedFloatFormat));
-                auto confidence = RHI::ImageDescriptor::Create2D(
-                    RHI::ImageBindFlags::ShaderReadWrite, 1, 1, RHI::Format::R32_FLOAT);
-                confidence.m_sharedQueueMask = RHI::HardwareQueueClassMask::Graphics;
-                pass.CreateImage(NRDInputs::HistoryConfidence, confidence);
+                // Linear-filterable at the denoiser resolution: RELAX samples it per pixel.
+                pass.CreateImage(NRDInputs::HistoryConfidenceDiffuse, image(RHI::Format::R8_UNORM));
+                pass.CreateImage(NRDInputs::HistoryConfidenceSpecular, image(RHI::Format::R8_UNORM));
 
                 auto scope = pass.Scope();
                 scope.ReadImage(Signal::DiffuseName()).Bind(RHI::InputName("g_RawDiffuse"));
@@ -65,7 +64,8 @@ namespace Spark::Render
                 scope.WriteImage(NRDInputs::Specular).Bind(RHI::InputName("g_Specular"));
                 scope.WriteImage(NRDInputs::NormalRoughness).Bind(RHI::InputName("g_NormalRoughness"));
                 scope.WriteImage(NRDInputs::Motion).Bind(RHI::InputName("g_Motion"));
-                scope.WriteImage(NRDInputs::HistoryConfidence).Bind(RHI::InputName("g_HistoryConfidence"));
+                scope.WriteImage(NRDInputs::HistoryConfidenceDiffuse).Bind(RHI::InputName("g_DiffConfidence"));
+                scope.WriteImage(NRDInputs::HistoryConfidenceSpecular).Bind(RHI::InputName("g_SpecConfidence"));
                 scope.Constant(RHI::InputName("inputSize"), eastl::array<uint32_t, 2>{ width, height });
                 scope.Dispatch(width, height);
                 scope.Close();

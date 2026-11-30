@@ -22,6 +22,8 @@
 #include <View/ViewComponents.h>
 #include <View/ViewportRenderSettings.h>
 
+#include <Feature/NRD/NRDInputPass.h>
+#include <Feature/NRD/NRDViewOutput.h>
 #include <Feature/PostProcess/PostProcessResources.h>
 
 #include <Resource/AssetManagerInterface.h>
@@ -95,20 +97,31 @@ namespace Spark::Render
 
                 auto& rhiContext = *RHI::RHIExecuteContext::Current();
                 bool showNormals = false;
+                bool showConfidence = false;
                 for (auto [view, viewport] : rhiContext.GetView<OutputViewTag, ViewportRenderSettings>(Exclude<DeadTag, ViewInactiveTag>).each())
                 {
                     showNormals = viewport.m_mode == ViewportRenderMode::Normals;
+                    showConfidence = viewport.m_mode == ViewportRenderMode::Confidence;
                     break;
                 }
+                // Confidence exists only while the denoiser runs; other frames fall back to Lit.
+                showConfidence = showConfidence
+                    && rhiContext.GetView<MainViewTag, NRDViewOutput>(Exclude<DeadTag, ViewInactiveTag>).front() != RHI::NullHandle;
 
                 auto s = p.Scope();
                 s.ReadBuffer(RHI::AttachmentId("Views"));
                 s.RenderTarget(RHI::AttachmentId("SwapChain"), clear);
                 s.Constant(RHI::InputName("showNormals"), showNormals ? 1u : 0u);
+                s.Constant(RHI::InputName("showConfidence"), showConfidence ? 1u : 0u);
                 if (showNormals)
                 {
                     s.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
                     s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName("g_SceneDepth"));
+                }
+                else if (showConfidence)
+                {
+                    s.ReadImage(NRDInputs::HistoryConfidenceDiffuse).Bind(RHI::InputName("g_DiffConfidence"));
+                    s.ReadImage(NRDInputs::HistoryConfidenceSpecular).Bind(RHI::InputName("g_SpecConfidence"));
                 }
                 else
                 {

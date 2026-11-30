@@ -54,7 +54,7 @@ C++ 按固定偏移打包，初始化所有上传字节，并用 `sizeof` 和 `o
 
 ## 3. 表面配对和光源样本历史
 
-本步的交付是可跨帧读取的光源样本和通过验证的表面配对。以下为评审基准，尚未接入代码。
+本步的交付是可跨帧读取的光源样本和通过验证的表面配对。光源样本记录已接入 `DirectLighting.hlsl`（`SampleIdentity`、`SampleData`）；表面配对和历史读取仍为评审基准。公共几何验证已迁出，见下面「实现进展」。
 
 ### 光源样本记录
 
@@ -73,8 +73,18 @@ C++ 按固定偏移打包，初始化所有上传字节，并用 `sizeof` 和 `o
 把重投影和历史深度判断放到公共阶段，供 TAA、光照复测和后续时域累积复用。公共结果要能定位**实际验证过的历史位置**，同时给出几何有效性。消费者在同一个视图和坐标约定下使用这份结果。 [重投影工具](../Engine/Asset/Shaders/Lib/Temporal/TemporalReprojection.hlsli) · [时域历史验证](TODO_TemporalHistoryValidationPlan.md)
 
 - 公共阶段读取 `ResolvedVelocity`、当前 `SceneDepth` 和视图数据，并通过 `ReadPreviousImage` 声明历史 `SceneDepth`。检查深度历史的 `BindValid`、运动有效位、坐标边界和 `temporalHistoryValid`。用各当前深度样本自己的 `currentViewZ + ResolvedVelocity.z` 预测上一帧线性深度，再用上一帧投影参数解码历史深度。公共阶段随消费者启用，光照复测在关闭 TAA 时也能使用。 [历史图像读取示例](../Engine/Code/RunTime/Feature/Render/Feature/TemporalAA/TemporalAAPass.cpp#L99-L107)
-- 以现有 TAA 行为作为迁移基准。沿用邻域运动代表像素的选择、当前和历史各自的 `2×2` 深度范围，以及天空深度处理。几何结果提供 TAA 实际采用的上一帧无 jitter 历史 UV、几何通过状态和颜色裁剪所需的 `edgeStrength`，并保留运动代表像素的信息。用上一帧 jitter 从历史 UV 推导上一帧光栅位置。具体输出布局结合显存和带宽确定。 [TAA 深度判断](../Engine/Asset/Shaders/TemporalAA/TemporalAA.hlsl#L184-L267) · [TAA 运动选择和历史 UV](../Engine/Asset/Shaders/TemporalAA/TemporalAA.hlsl#L305-L343)
-- TAA 接入公共结果后，直接消费已验证的历史 UV 和 `edgeStrength`，省掉内部的重复深度判断。颜色历史的资源有效位、重置、运动权重、颜色裁剪和混合仍由 TAA 处理。完成几何验证后，可用有有效观测的光照置信度进一步降低灯光变化区域的历史权重。 [TAA 历史读取和混合](../Engine/Asset/Shaders/TemporalAA/TemporalAA.hlsl#L328-L364)
+- 以现有 TAA 行为作为迁移基准。沿用邻域运动代表像素的选择、当前和历史各自的 `2×2` 深度范围，以及天空深度处理。几何结果提供 TAA 实际采用的上一帧无 jitter 历史 UV、几何通过状态和颜色裁剪所需的 `edgeStrength`，并保留运动代表像素的信息。用上一帧 jitter 从历史 UV 推导上一帧光栅位置。具体输出布局结合显存和带宽确定。 [公共深度包络](../Engine/Asset/Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli#L139-L224) · [公共运动选择和历史 UV](../Engine/Asset/Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli#L92-L137)
+- TAA 接入公共结果后，直接消费已验证的历史 UV 和 `edgeStrength`，省掉内部的重复深度判断。颜色历史的资源有效位、重置、运动权重、颜色裁剪和混合仍由 TAA 处理。完成几何验证后，可用有有效观测的光照置信度进一步降低灯光变化区域的历史权重。 [TAA 历史读取和混合](../Engine/Asset/Shaders/TemporalAA/TemporalAA.hlsl#L199-L221)
+
+#### 实现进展（2026-11-30）
+
+- 公共阶段落在 `Lib/Temporal/TemporalHistoryValidation.hlsli`：不声明寄存器、不做过滤，深度、运动和坐标由调用方的纹理参数传入。足迹运动选择、当前/历史 `2×2` 深度包络、`edgeStrength` 与统一入口均已迁出，`TemporalAA.hlsl` 不再保留副本；`TemporalReprojection.hlsli` 只补 `TemporalViewPixelBounds`，仍是纯坐标工具。 [公共几何验证](../Engine/Asset/Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli) · [TAA 消费者](../Engine/Asset/Shaders/TemporalAA/TemporalAA.hlsl#L157-L221)
+- `SelectTemporalMotion(..., radius)` 决定运动来自谁：`1` 是 TAA 的 3×3 最长运动基准，`0` 只用中心像素自身的运动。逐表面消费者必须用 `0`，否则轮廓处会与邻面配对；下文「接收点本身的对应关系」由这个参数直接满足，不需要额外判断。
+- `ValidateTemporalHistory` 依次检查调用方的资源有效位（`HistoryResourcesValid`，即各 pass 的 `BindValid` 与显式 reset）、`view.temporalHistoryValid`、中心运动有效、运动拒绝和 UV 边界，通过后才执行深度包络。输出 `HistoryViewUV`（上一帧无 jitter，颜色和光照历史的重投影坐标）、`PreviousRasterViewUV`（再加该帧 jitter，上一帧深度与逐像素记录的采样位置）、`EdgeStrength`、`MotionConfidence` 和运动代表像素。
+- 运动拒绝改为可选：`MotionRejectionPixels` 为 `0` 时 `MotionConfidence` 恒为 1，TAA 仍传 `128`。这是迁移中唯一有意的语义差异，旧值 `0` 会除零并按拒绝全部历史处理。光照复测不应因运动长度拒绝配对，但深度包络与 UV 边界照常生效。
+- 没有改动资源、绑定、常量和 C++，TAA 的 pass 与反射配置不变；没有新增全屏纹理或 pass。把结果物化的前提仍是多个消费者需要完全相同的逐像素坐标和判定，见 [时域历史验证方案 §2](TODO_TemporalHistoryValidationPlan.md)。
+- 验证：`ps_6_6`、`vs_6_6`、`cs_6_6`（含一个只用 `radius 0` 的最小计算着色器消费者，验证后续复测 pass 的调用形式）和 `-spirv` 均用仓库自带 DXC 编译通过。`-Od` 下迁移前后 `textureLoad` 40/40、`sampleLevel` 6/6、`dot2`/`dot3`、`rawBufferLoad`、`cbufferLoadLegacy`、`unary` 完全一致；优化后静态指令数的差异来自基线那两个 `[unroll]` 循环被 LLVM 重新卷绕，动态负载相同。
+- 仍待用户验证：TAA 画面与迁移前的实际历史 UV、几何接受结果、`edgeStrength` 对比，以及首帧、关闭 TAA、尺寸变化、静态场景、物体轮廓和相机/物体运动用例；GPU 时间也要在同一段场景中复测。
 
 ### 光源样本配对和历史读取
 
@@ -86,6 +96,18 @@ C++ 按固定偏移打包，初始化所有上传字节，并用 `sizeof` 和 `o
 RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对候选的亮度。Spark 的历史密度和 GPU 布局仍待确定。每块保留一条记录可作为低显存候选，需测量亮点和窄阴影覆盖率、运动时的配对成功率，以及压缩记录所需的临时显存和带宽。光照前预选像素会限制着色后可比较的候选范围，需单独验证这一取舍。 [RTXDI 的块内选样](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/DenoisingPasses/ComputeGradients.hlsl#L32-L79)
 
 按 Spark 当前纹理格式计算，4K 下保留一帧全分辨率着色法线、材质和底色约需 95 MiB，加上几何法线和阴影起点偏移合计约 190 MiB，深度另计。这是原始格式估算。旧着色属性的保存方式需结合探针密度和 GPU capture 决定。 [Spark GBuffer 格式](../Engine/Code/RunTime/Feature/Render/Feature/GBuffer/GBufferPass.cpp#L49-L55)
+
+#### 已定（2026-11-30）
+
+- **探针密度按块，默认 `2×2`**（像素数的 1/4；4K 约 2.07M 探针）。档位只开放 `1×1` / `2×2` / `4×4`，作为 `DenoisingSettings` 的枚举热改（编辑器面板已可实时修改），不提供任意分辨率缩放：块语义、记录布局和 A/B 对比都需要离散档位。`1×1` 只作为对照，不作为默认。
+- **块内全扫描**：每块读自己的全部记录，取两帧中较强的一条做一次跨帧评估。这样记录读取总量与全分辨率相同（全扫描 N² 条 × P/N² 块 = P 条），只有射线数按块面积下降；反过来只读块内一个固定像素能省带宽，但会漏掉块内唯一的亮点，与"亮点和窄阴影覆盖率"的验收项冲突。
+- **记录沿用步骤 3 的全分辨率布局**，本步只增加上一帧拷贝（`ReadPreviousImage`）：`SampleIdentity` 8 B + `SampleData` 16 B，4K 约 200 MiB。按块压缩记录（每块一条，显存降到 1/4）留作后续；它要求块内选样从扫描改成预选，需要单独测量。
+- **置信度输出保持全分辨率单通道**：RELAX 按 denoiser 分辨率读 `IN_DIFF_CONFIDENCE` / `IN_SPEC_CONFIDENCE`，当前 RELAX 是全分辨率。探针按块计算、结果写满块内所有像素，不新增上采样 pass。现在 NRD 侧两个输入映射到同一张 1×1 `R32_FLOAT`，接入时拆成 diffuse / specular 两张。
+- **NRD 的取样坐标**：`RELAX_TemporalAccumulation.cs.hlsl` 用 `prevUVSMB` 读置信度，`RELAX_Atrous.cs.hlsl` 用当前 `pixelUv` 读且源码自带 TODO，同一个纹理被两种坐标采样。第一版按当前帧坐标输出，靠空间滤波吸收这个偏移；若"相机运动 + 灯光变化"这组的拖尾仍明显，再改为按 `prevUV` 散射（`InterlockedMin/Max` 打到 `R32_UINT`）。
+- **不依赖 TAA**：探针 pass 自己声明 `ReadPreviousImage("SceneDepth")`，图按名字共享上一帧拷贝并提供独立的 `BindValid`，关闭 TAA 时同样工作。
+- **成本量级**：4K 下 2.07M 次复测 = 每次 1 条阴影射线，约为直射光 pass 现有射线数（每像素灯采样 + GGX 共 2 条）的 12.5%；梯度缓冲按半分辨率 `RG32F` 存放 diffuse/specular 梯度，约 17 MiB。
+- **调试通道**：编辑器 View 下拉新增 `Confidence`（`ViewportRenderMode::Confidence`）。红为 diffuse 置信度下降，绿为 specular 下降，黑为两者都可信；按 OETF 编码，小幅下降也看得见。没有 denoiser 的帧退回 Lit，因为置信度只作为 denoiser 输入存在。抓帧看不到变化，所以这个通道只能实时观察。
+- 置信度已拆成 diffuse / specular 两张全分辨率 `R8_UNORM`（`NRDHistoryConfidenceDiffuse` / `NRDHistoryConfidenceSpecular`），RELAX 的两个输入分别映射。`NRDInput.hlsl` 目前仍写 `1.0`，所以在梯度 pass 接入前该通道是纯黑——黑色即"绑定和分辨率正确"。
 
 第 3 步验收检查现有直射光输出是否一致，并在 GPU capture 中核对光源槽号、采样坐标、零贡献样本和配对位置。TAA 迁移前后对比实际历史 UV、几何接受结果和 `edgeStrength`。覆盖首帧、关闭 TAA、尺寸变化、静态场景、物体轮廓及相机和物体运动。
 

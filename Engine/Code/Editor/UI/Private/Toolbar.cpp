@@ -400,6 +400,7 @@ namespace Editor
             {Icons::Icon::ViewUnlit,      "Unlit",          std::nullopt},
             {Icons::Icon::ViewWireframe,  "Wireframe",      std::nullopt},
             {Icons::Icon::ViewNormal,     "Normals",        ViewportRenderMode::Normals},
+            {Icons::Icon::ViewOcclusion,  "Confidence",     ViewportRenderMode::Confidence},
             {Icons::Icon::ViewOcclusion,  "Occlusion",      std::nullopt},
             {Icons::Icon::ViewComplexity, "Complexity",     std::nullopt},
         };

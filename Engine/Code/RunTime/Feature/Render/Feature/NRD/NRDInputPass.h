@@ -19,7 +19,9 @@ namespace Spark::Render
         inline const RHI::AttachmentId Specular("NRDInputSpecular");
         inline const RHI::AttachmentId NormalRoughness("NRDInputNormalRoughness");
         inline const RHI::AttachmentId Motion("NRDMotion");
-        inline const RHI::AttachmentId HistoryConfidence("NRDHistoryConfidence");
+        //!< History confidence per signal, in [0,1]; 1 keeps the full history, 0 restarts it.
+        inline const RHI::AttachmentId HistoryConfidenceDiffuse("NRDHistoryConfidenceDiffuse");
+        inline const RHI::AttachmentId HistoryConfidenceSpecular("NRDHistoryConfidenceSpecular");
     }
 
     struct NRDInputPass

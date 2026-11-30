@@ -22,6 +22,7 @@ struct ScopeParameters
 {
     uint viewIndex;
     uint showNormals;
+    uint showConfidence;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -31,6 +32,9 @@ Texture2D<float4> g_SceneColor    : register(t0, space2);
 Texture2D<float4> g_Bloom         : register(t1, space2);   // BloomPass's glow, half the render size
 Texture2D<float4> g_GBufferNormal : register(t2, space2);
 Texture2D<float>  g_SceneDepth    : register(t3, space2);
+// Denoiser history confidence per signal; declared only while the confidence view is up.
+Texture2D<float>  g_DiffConfidence : register(t4, space2);
+Texture2D<float>  g_SpecConfidence : register(t5, space2);
 SamplerState      g_LinearSampler : register(s0, space2);
 
 cbuffer TonemapParams : register(b0, space2)
@@ -93,6 +97,15 @@ float4 PSMain(VSOutput input) : SV_Target0
         // Reversed-Z clears to zero, where there is no surface normal to display.
         const float3 normalColor = g_SceneDepth.Load(px) > 0.0 ? g_GBufferNormal.Load(px).rgb : 0.0;
         return float4(normalColor, 1.0);
+    }
+
+    [branch]
+    if (g_Scope.showConfidence != 0)
+    {
+        // Inverted so the steady state is black: red distrusts diffuse history, green specular.
+        // OETF keeps a small drop visible instead of reading as near-black.
+        const float2 distrusted = 1.0 - float2(g_DiffConfidence.Load(px), g_SpecConfidence.Load(px));
+        return float4(OETF(float3(saturate(distrusted), 0.0)), 1.0);
     }
 
     float3 hdr = g_SceneColor.Load(px).rgb * g_SceneWeight;

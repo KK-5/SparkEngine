@@ -7,6 +7,9 @@ namespace Spark::Render
         LitNoising, //!< Lighting before denoising.
         Lit,
         Normals,
+        //!< Denoiser history confidence, inverted for display: red distrusts the diffuse
+        //!< history, green the specular one; falls back to Lit when no denoiser runs.
+        Confidence,
     };
 
     //! The viewport's requested settings in the world. CameraViewSystem copies them to its views.
