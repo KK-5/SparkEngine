@@ -22,6 +22,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#include <Shaders/Lib/Color.hlsli>
 #include <Shaders/Lib/Temporal/TemporalReprojection.hlsli>
 
 struct ScopeParameters
@@ -59,19 +60,14 @@ static const int2 kNeighbourOffsets[9] = {
 static const float kMaxEdgeClipRelaxation = 0.25;
 static const float kEdgeClipMotionLimit = 0.5; // pixels per frame
 
-float Luma(float3 color)
-{
-    return dot(color, float3(0.2126, 0.7152, 0.0722));
-}
-
 float3 ToPerceptual(float3 color)
 {
-    return color * rcp(1.0 + Luma(color));
+    return color * rcp(1.0 + LuminanceRec709(color));
 }
 
 float3 FromPerceptual(float3 color)
 {
-    return color * rcp(1.0 - Luma(color));
+    return color * rcp(1.0 - LuminanceRec709(color));
 }
 
 float3 RGBToYCoCg(float3 color)

@@ -4,6 +4,7 @@
 #define SPARK_LIB_BRDF_SAMPLING_HLSLI
 
 #include <Shaders/Lib/BRDF/BRDF.hlsli>
+#include <Shaders/Lib/Color.hlsli>
 
 struct BRDFSample
 {
@@ -17,13 +18,12 @@ struct BRDFSample
 // Fresnel at the view angle is an inexpensive estimate of specular importance.
 float BRDFSpecularSelectionPmf(float NoV, float3 diffuseColor, float3 F0)
 {
-    const float3 luminanceWeights = float3(0.2126, 0.7152, 0.0722);
-    const float diffuseWeight = dot(diffuseColor, luminanceWeights);
+    const float diffuseWeight = LuminanceRec709(diffuseColor);
     if (diffuseWeight <= 0.0)
     {
         return 1.0;
     }
-    const float specularWeight = dot(F_Schlick(saturate(NoV), F0), luminanceWeights);
+    const float specularWeight = LuminanceRec709(F_Schlick(saturate(NoV), F0));
     // Preserve both proposals when diffuse is present. Even F0 == 0 can have a
     // nonzero Schlick reflection lobe away from normal incidence.
     return clamp(specularWeight / (diffuseWeight + specularWeight), 0.05, 0.95);

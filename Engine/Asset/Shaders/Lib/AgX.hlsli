@@ -1,6 +1,8 @@
 #ifndef SPARK_LIB_AGX_HLSLI
 #define SPARK_LIB_AGX_HLSLI
 
+#include <Shaders/Lib/Color.hlsli>
+
 // Troy Sobotka's AgX display transform, scene-linear Rec.709 in, display-linear Rec.709 [0, 1]
 // out. Ported from Filament's AgxToneMapper (filament/src/ToneMapper.cpp, Copyright (C) 2021
 // The Android Open Source Project, Apache License 2.0), which takes its matrices from Blender's
@@ -73,7 +75,7 @@ float3 AgXContrast(float3 x)
 float3 AgXLook(float3 x, float contrast, float saturation)
 {
     x = kAgXMiddleGrey + (x - kAgXMiddleGrey) * contrast;
-    const float luma = dot(x, float3(0.2126, 0.7152, 0.0722));
+    const float luma = dot(x, Rec709LuminanceWeights);
     return luma + saturation * (x - luma);
 }
 

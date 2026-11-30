@@ -1,4 +1,5 @@
 #include <Shaders/Lib/BRDF/Constants.hlsli>
+#include <Shaders/Lib/Color.hlsli>
 #include <Shaders/Lib/LightRadiance.hlsli>
 #include <Shaders/SceneBindings.hlsli>
 
@@ -16,7 +17,7 @@ RWStructuredBuffer<float> g_WeightTree : register(u0, space2);
 
 float LightLuminance(float3 rgb)
 {
-    return max(dot(rgb, float3(0.2126, 0.7152, 0.0722)), 0.0);
+    return max(LuminanceRec709(rgb), 0.0);
 }
 
 float EstimateAnalyticLightPower(AnalyticLightData light)

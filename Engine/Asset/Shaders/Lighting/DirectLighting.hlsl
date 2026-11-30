@@ -45,6 +45,8 @@ struct PSOutput
     float4 NormalRoughness : SV_Target2; // signed world normal, perceptual roughness
     float  ViewZ           : SV_Target3; // positive linear camera depth
     float2 Motion          : SV_Target4; // previous UV - current UV, without jitter
+    uint2  SampleIdentity  : SV_Target5; // light slot + 1, primitive index
+    float4 SampleData      : SV_Target6; // sample coordinates, diffuse/specular luminance
 };
 
 PSOutput PSMain(VSOutput input)
@@ -100,9 +102,15 @@ PSOutput PSMain(VSOutput input)
     const float4 lightRandomSample = SobolBurley4D(view.frameNumber, 0u, seed);
     const float2 ggxRandomSample = SobolBurley2D(view.frameNumber, 1u, seed);
     const float3 shadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz;
+    DirectLightingSampleHistory sampleHistory;
     const DirectLightingEstimate lighting = EvaluateDirectLightingMIS(surface, material, V, context,
         g_LightWeightTree, g_Scope.lightWeightTreeLeafBase, lightRandomSample, ggxRandomSample,
-        g_MaterialSampler, settings, shadowOriginOffset);
+        g_MaterialSampler, settings, shadowOriginOffset, sampleHistory);
+    if (sampleHistory.Location.LightSlotId != INVALID_LIGHT_SLOT)
+    {
+        output.SampleIdentity = uint2(sampleHistory.Location.LightSlotId + 1u, sampleHistory.Location.PrimitiveIndex);
+        output.SampleData = float4(sampleHistory.Location.Coordinates, sampleHistory.Luminance);
+    }
 
     float3 diffuseFactor;
     float3 specularFactor;

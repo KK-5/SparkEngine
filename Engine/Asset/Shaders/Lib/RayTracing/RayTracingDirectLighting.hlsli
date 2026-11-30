@@ -3,7 +3,14 @@
 #ifndef SPARK_LIB_RAY_TRACING_DIRECT_LIGHTING_HLSLI
 #define SPARK_LIB_RAY_TRACING_DIRECT_LIGHTING_HLSLI
 
+#include <Shaders/Lib/Color.hlsli>
 #include <Shaders/Lib/RayTracing/RayTracingLighting.hlsli>
+
+struct DirectLightingSampleHistory
+{
+    LightSampleLocation Location;
+    float2 Luminance; // diffuse, specular
+};
 
 struct DirectLightingEstimate
 {
@@ -60,15 +67,19 @@ bool TraceDirectLightingMeshVisibility(GeometrySurface surface, LightSample ligh
 
 DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, RayTracingMaterial material,
     float3 V, LightSamplingContext context, StructuredBuffer<float> weightTree, uint leafBase,
-    float4 randomSample, SamplerState materialSampler, RayTracingLightingSettings settings, float3 shadowOriginOffset)
+    float4 randomSample, SamplerState materialSampler, RayTracingLightingSettings settings, float3 shadowOriginOffset,
+    out DirectLightingSampleHistory history)
 {
     DirectLightingSample result = (DirectLightingSample)0;
+    history = (DirectLightingSampleHistory)0;
+    history.Location.LightSlotId = INVALID_LIGHT_SLOT;
     LightSample lightSample;
     float selectionPmf;
     if (!SampleLight(context, weightTree, leafBase, randomSample, materialSampler, lightSample, selectionPmf))
     {
         return result;
     }
+    history.Location = lightSample.Location;
     if (!any(shadowOriginOffset != 0.0) && dot(surface.WorldGeometricNormal, lightSample.Direction) <= 0.0)
     {
         return result;
@@ -100,6 +111,11 @@ DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, 
     // Diffuse has no competing GGX estimate. BRDFResult already includes NoL.
     const float3 incident = lightSample.Radiance / lightPdf;
     result.Diffuse = brdf.Diffuse * incident;
+
+    // Retest the same light location with its conditional PDF. Selection PMF
+    // and MIS weights belong to the shaded output and are omitted from history.
+    const float3 sampleIncident = lightSample.Radiance / lightSample.Pdf;
+    history.Luminance.x = LuminanceRec709(brdf.Diffuse * sampleIncident);
     if (!any(brdf.Specular > 0.0))
     {
         return result;
@@ -111,6 +127,7 @@ DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, 
             return result;
         }
     }
+    history.Luminance.y = LuminanceRec709(brdf.Specular * sampleIncident);
     float ggxPdf = 0.0;
     if (SupportsDirectLightingGGXSample(lightSample, settings))
     {
@@ -196,10 +213,10 @@ DirectLightingSample EvaluateDirectLightingGGXSample(GeometrySurface surface, Ra
 DirectLightingEstimate EvaluateDirectLightingMIS(GeometrySurface surface, RayTracingMaterial material,
     float3 V, LightSamplingContext context, StructuredBuffer<float> weightTree, uint leafBase,
     float4 lightRandomSample, float2 ggxRandomSample, SamplerState materialSampler,
-    RayTracingLightingSettings settings, float3 shadowOriginOffset)
+    RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
 {
     const DirectLightingSample lightSample = EvaluateDirectLightingLightSample(surface, material, V, context,
-        weightTree, leafBase, lightRandomSample, materialSampler, settings, shadowOriginOffset);
+        weightTree, leafBase, lightRandomSample, materialSampler, settings, shadowOriginOffset, history);
     const DirectLightingSample ggxSample = EvaluateDirectLightingGGXSample(surface, material, V, context,
         weightTree, leafBase, ggxRandomSample, materialSampler, settings, shadowOriginOffset);
     DirectLightingEstimate result;
