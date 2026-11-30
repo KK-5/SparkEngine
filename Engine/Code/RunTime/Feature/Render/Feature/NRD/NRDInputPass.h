@@ -19,15 +19,24 @@ namespace Spark::Render
         inline const RHI::AttachmentId Specular("NRDInputSpecular");
         inline const RHI::AttachmentId NormalRoughness("NRDInputNormalRoughness");
         inline const RHI::AttachmentId Motion("NRDMotion");
-        //!< History confidence per signal, in [0,1]; 1 keeps the full history, 0 restarts it.
+        //!< Current-frame confidence for spatial filtering and the viewport.
         inline const RHI::AttachmentId HistoryConfidenceDiffuse("NRDHistoryConfidenceDiffuse");
         inline const RHI::AttachmentId HistoryConfidenceSpecular("NRDHistoryConfidenceSpecular");
+        //!< Confidence in previous-frame UVs for temporal accumulation.
+        inline const RHI::AttachmentId PreviousConfidenceDiffuse("NRDPreviousConfidenceDiffuse");
+        inline const RHI::AttachmentId PreviousConfidenceSpecular("NRDPreviousConfidenceSpecular");
     }
 
     struct NRDInputPass
     {
-        static Ptr<Resource::ShaderAsset> LoadShader();
-        static void SetUp(PassContext& ctx, const Ptr<Resource::ShaderAsset>& shader,
-            RHI::Format normalRoughnessFormat);
+        struct Shaders
+        {
+            Ptr<Resource::ShaderAsset> m_pack;
+            Ptr<Resource::ShaderAsset> m_scatterConfidence;
+            Ptr<Resource::ShaderAsset> m_resolveConfidence;
+        };
+
+        static Shaders LoadShaders();
+        static void SetUp(PassContext& ctx, const Shaders& shaders, RHI::Format normalRoughnessFormat);
     };
 }

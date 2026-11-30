@@ -42,14 +42,17 @@ namespace Spark::Render
         float           m_prevGameTime         = 0.0f;
         float           m_deltaTime            = 0.0f;
         uint32_t        m_temporalHistoryValid = 0;
+        Math::Matrix4X4 m_prevInvViewProj = Math::Matrix4X4Const::IDENTITY;
     };
 
-    static_assert(sizeof(ViewData) == 672,
-        "ViewData must stay 672 bytes to match ViewData.hlsli.");
+    static_assert(sizeof(ViewData) == 736,
+        "ViewData must stay 736 bytes to match ViewData.hlsli.");
     static_assert(offsetof(ViewData, m_prevView) == 384,
         "The previous view matrix must match ViewData.hlsli.");
     static_assert(offsetof(ViewData, m_prevInvDeviceZToViewZ) == 624,
         "Previous depth parameters must match ViewData.hlsli.");
     static_assert(offsetof(ViewData, m_temporalHistoryValid) == 668,
         "Temporal history validity must match ViewData.hlsli.");
+    static_assert(offsetof(ViewData, m_prevInvViewProj) == 672,
+        "The inverse previous view-projection matrix must match ViewData.hlsli.");
 }

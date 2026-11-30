@@ -244,14 +244,9 @@ bool ReconstructEmissiveMeshSample(LightSamplingContext context, LightSampleLoca
     return true;
 }
 
-bool ReconstructLightSample(LightSamplingContext context, LightSampleLocation location, LightData data,
-    SamplerState materialSampler, out LightSample lightSample)
+bool ReconstructAnalyticLightSample(LightSamplingContext context, LightSampleLocation location,
+    AnalyticLightData light, out LightSample lightSample)
 {
-    if (data.type == LIGHT_TYPE_EMISSIVE_MESH)
-    {
-        return ReconstructEmissiveMeshSample(context, location, DecodeEmissiveLight(data), materialSampler, lightSample);
-    }
-    const AnalyticLightData light = DecodeAnalyticLight(data);
     if (!EvaluateAnalyticSampleGeometry(context, location, light, lightSample))
     {
         return false;
@@ -274,6 +269,16 @@ bool ReconstructLightSample(LightSamplingContext context, LightSampleLocation lo
         lightSample.Radiance = EvaluateLight(light, context.WorldPosition, unusedDirection);
     }
     return true;
+}
+
+bool ReconstructLightSample(LightSamplingContext context, LightSampleLocation location, LightData data,
+    SamplerState materialSampler, out LightSample lightSample)
+{
+    if (data.type == LIGHT_TYPE_EMISSIVE_MESH)
+    {
+        return ReconstructEmissiveMeshSample(context, location, DecodeEmissiveLight(data), materialSampler, lightSample);
+    }
+    return ReconstructAnalyticLightSample(context, location, DecodeAnalyticLight(data), lightSample);
 }
 
 // Conditional density for the light-sampling technique at an identified emitter

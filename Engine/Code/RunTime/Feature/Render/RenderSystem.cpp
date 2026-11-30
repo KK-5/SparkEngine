@@ -263,12 +263,7 @@ namespace Spark::Render
         // to forward translucency; opaque visibility uses the TLAS instead.
         LightWeightTreePass::SetUp(passContext);
         DirectLightingPass::SetUp(passContext);
-        // Before NRD: the denoiser consumes the confidence the gradient feeds.
-        auto gradientShader = LightHistoryGradientPass::LoadShader();
-        if (gradientShader)
-        {
-            LightHistoryGradientPass::SetUp(passContext, gradientShader);
-        }
+        LightHistoryGradientPass::SetUp(passContext);
         auto& rhi = *Service<RHI::RHIInterface>::Get();
         m_nrdSystem.Init(*rhi.GetRHIFactory(), *rhi.GetDevice());
         m_nrdSystem.SetUp(passContext);

@@ -91,6 +91,7 @@ namespace Spark::Render
             data.m_prevGameTime = static_cast<float>(time.m_prevGameTime);
             data.m_deltaTime    = time.m_deltaTime;
             data.m_temporalHistoryValid = previous.m_valid ? 1u : 0u;
+            data.m_prevInvViewProj = Math::Inverse(prevViewProjection);
             return data;
         }
 

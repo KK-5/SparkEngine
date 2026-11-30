@@ -39,12 +39,17 @@ bool TraceClosestOpaqueTriangle(RayDesc ray, uint instanceMask, out RayTracingHi
 
 // True when the entire caller-specified [TMin, TMax] segment is unoccluded. The caller
 // owns origin bias and endpoint exclusion; visibility can terminate at any opaque hit.
-bool TraceOpaqueVisibility(RayDesc ray, uint instanceMask)
+bool TraceOpaqueVisibility(RaytracingAccelerationStructure scene, RayDesc ray, uint instanceMask)
 {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(g_RayTracingScene, RAY_FLAG_NONE, instanceMask, ray);
+    query.TraceRayInline(scene, RAY_FLAG_NONE, instanceMask, ray);
     query.Proceed();
     return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+}
+
+bool TraceOpaqueVisibility(RayDesc ray, uint instanceMask)
+{
+    return TraceOpaqueVisibility(g_RayTracingScene, ray, instanceMask);
 }
 
 #endif // SPARK_LIB_RAY_TRACING_HLSLI
