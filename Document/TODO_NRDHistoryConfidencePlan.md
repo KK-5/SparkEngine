@@ -130,8 +130,8 @@ RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对�
 - `LightHistoryGradientPass` 在直射光之后、NRD 之前，按 2×2 块出半分辨率 `RGBA32F`：`xy` 为 diffuse / specular 的贡献差，`zw` 为对应的较亮参考值，零参考表示该块没有观测。探针密度是 2×2，和 RTXDI 的 3×3 stratum 不同，按当前决定先保持。 [梯度 pass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp) · [梯度着色器](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl)
 - **每块一个 (像素, 帧) 对**：按缓存亮度的 `max(两瓣)` 在块内扫描，当前侧要同时赢过"块内最好"和"本像素的上一帧"，所以平局倾向上一帧；选中后只做一次重建和**一条射线**，射线打在目标帧的 TLAS 上——来源是当前帧就用上一帧的，反之用当前的，两个 TLAS 同一次导入、各绑一个区间。差值与较亮参考按信号分别记录。选区度规和平局规则与 RTXDI 一致。
 - 双向取代了原来的补充手段：`IncludeRemovedLight`、`max(|cached|, |cached − unoccluded|)` 的上界筛选，以及按 lobe 分别取块内最大值的累积都删掉了——灯被移除时上一帧那侧亮度更高，会被选为来源帧，在目标帧重算得到零，梯度自然等于满额。副作用是块内扫描不再对每个候选做重建，重建和 BRDF 只在胜者上做一次。
-- **接收点重建**：`ViewData` 增加 `prevInvViewProj`（736 字节）。当前世界位置用上一帧矩阵反投影后，若与运动矢量的量化预测一致就直接用当前点（静止接收面在相机运动时避免自交），否则按上一帧深度反投影。几何法线和阴影起点偏移也接入了射线。
-- **着色材质来自上一帧**：梯度 pass 对 `GBufferNormal` / `GBufferSurface` / `GBufferBaseColor` 声明 `ReadPreviousImage`，retest 在配对出来的上一帧像素上解码材质，这样缓存亮度和复测用的是同一个 BRDF。几何法线和阴影起点偏移不保存，仍用当前帧近似（刚体运动下几何法线两帧相同，这两个量只影响射线起点偏移和一个背面判据）。上一帧拷贝走渲染图的"换 backing"机制，不产生拷贝 pass，成本是每张多一份常驻分配，4K 合计约 95 MiB。
+- **接收点重建与视线**。当前世界点投到上一帧，若与运动矢量的量化预测一致，直接复用世界点。否则用预测的上一帧 UV 和深度经 `prevInvViewProj` 反投影。旧样本胜出时，把这段世界位移施加到旧样本自己的光栅落点。BRDF 的 `V` 从来源帧的相机和原始采样点求出。`ViewData` 补了 `prevInvView`，GPU 记录现在为 800 B。 [接收点与视线重建](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L128-L153) · [视图数据上传](../Engine/Code/RunTime/Feature/Render/Binding/View/ViewBindingSystem.cpp#L93-L95)
+- **着色材质来自样本来源帧**。梯度 pass 对 `GBufferNormal` / `GBufferSurface` / `GBufferBaseColor` 声明 `ReadPreviousImage`，旧样本胜出时在旧像素解码。几何法线和阴影起点偏移仍取本帧，用于背面判断和构造射线。渲染图通过保留 backing 提供历史图，4K 下上一帧三张图的原始大小约 95 MiB。
 - 只做解析灯：发光网格样本整块跳过（需要几何与发光纹理快照，依赖第 2 步的复测约定）；与上一帧材质同样跳过非 `DefaultLit` 的着色模型。
 
 ### 与 RTXDI 的差异（梯度侧）
@@ -140,7 +140,7 @@ RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对�
 | --- | --- | --- | --- |
 | G1 选区 | 块内按 `max(两瓣亮度)` 选**一个**探针，平局倾向上一帧 | 同左：扫描只读记录，胜者才重建 | **已实现** |
 | G2 方向 | 来源帧可以是当前或上一帧，目标帧用对应的灯光与 TLAS，仍是每块一条射线 | 同左：两个 TLAS 各绑一个区间，按来源帧选择 | **已实现** |
-| G3 着色材质 | 用来源帧的 G-buffer 材质 | 法线 / 材质 / 底色三张的上一帧拷贝，retest 在来源帧像素上解码；4K 约 95 MiB | **已实现**（`worldMotion` 用当前世界位置代替） |
+| G3 着色材质 | 用来源帧的 G-buffer 材质和视线，按世界位移重建复测位置 | 保留法线、材质和底色三张历史图，从来源帧恢复 `V`，按接收面世界位移搬运旧样本 | **已实现**。几何法线和阴影起点偏移仍取本帧 |
 | G4 类型变化 | 光源索引映射成功即重测，点光换聚光也能测到 | 用目标帧的灯光类型直接重算，不再按类型跳过 | **已实现**（随 G1/G2） |
 | G5 发光网格 | 多态光源覆盖 | 跳过（需要几何与发光纹理快照，依赖第 2 步的复测约定） | 随第 2 步一起做 |
 
@@ -148,14 +148,14 @@ RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对�
 
 ## 5. 置信度滤波和 RELAX 输入
 
-对梯度和参考亮度分别做空间滤波，再将相对变化映射到 `[0, 1]`。生成独立的 diffuse 和 specular 置信度，替换 RELAX 当前的共享常量输入。RELAX 的时域累积按上一帧的 UV 取置信度，输出坐标应符合这个约定。首帧、视图切换、尺寸变化或历史资源缺失时，沿用 RELAX 的重启或中性置信度路径。 [RTXDI 置信度转换](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Confidence.md#converting-the-gradients-into-confidence) · [NRD 输入契约](https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/Include/NRDDescs.h#L46-L55)
+将梯度与参考亮度的比值映射到 `[0, 1]`，生成独立的 diffuse 和 specular 置信度。RELAX 的时域累积按上一帧的 UV 取置信度。首帧、视图切换、尺寸变化或历史资源缺失时，沿用 RELAX 的重启或中性置信度路径。空间滤波的恢复条件见第 6 节。 [RTXDI 置信度转换](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Confidence.md#converting-the-gradients-into-confidence) · [NRD 输入契约](https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/Include/NRDDescs.h#L46-L55)
 
 ### 实现进展（2026-12-01）
 
 三段：`NRDInputPass`（pack）→ `NRDConfidenceScatter` → `NRDConfidenceResolve`。 [输入打包](../Engine/Asset/Shaders/Lighting/NRDInput.hlsl) · [散射](../Engine/Asset/Shaders/Lighting/NRDConfidenceScatter.hlsl) · [解析](../Engine/Asset/Shaders/Lighting/NRDConfidenceResolve.hlsl)
 
-- **à-trous**：梯度先过 4 趟 3×3 三角核，stride 依次 1/2/4/8，两张探针缓冲 ping-pong、除权重和，结果仍落在 `LightHistoryGradient`。这是把单个探针的噪声摊平的关键。
-- **pack**：RTXDI 的转换——把滤波后的梯度按探针分辨率**双线性升采样**，`max(g, 0)`，参考加 `darknessBias`，`saturate(1 − Δ/ref)`，再 `pow(·, sensitivity)`；随后读上一帧置信度（按运动矢量重投影）在 `pow(x, 0.25)` 空间按 `blendFactor` 混合。`darknessBias` 同时是"无观测探针"除零的保护。天空、视口外和非 `DefaultLit` 直接给中性 1。同时清零打包缓冲。
+- **à-trous 空间滤波暂时关闭**。四趟 Pass 和 ping-pong 临时纹理已从渲染图移除，`Gradient` 视图和 NRD 直接读取原始 `2×2` 探针。滤波 shader 源码保留。 [梯度图声明](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp#L54-L60) · [滤波 shader](../Engine/Asset/Shaders/Lighting/LightHistoryGradientFilter.hlsl)
+- **pack**。双线性升采样探针梯度，经过 `max(g, 0)`、参考亮度偏置、`saturate(1 − Δ/ref)` 和 `pow(·, sensitivity)` 映射为置信度。随后按运动重投影上一帧置信度，在 `pow(x, 0.25)` 空间按 `blendFactor` 混合。天空、视口外和非 `DefaultLit` 得到中性值 1。各像素都会清零散射用的打包缓冲。
 - **弱瓣下限（有意偏离参考实现）**：分母取 `max(ref_lobe, 0.25 × total) + darknessBias`。RTXDI 的 `darknessBias` 是绝对亮度，只覆盖"整个探针都暗"；而探针按亮度选出后，另一瓣常常只占总量百分之几（哑光表面远离高光方向时 specular 就是如此），它的"相对变化"是小量除以小量，任何舍入级差异都会得出 1，整条通道恒为 distrust。`max` 保证主瓣（占总量 25% 以上）的分母原封不动，所以主导通道仍与参考实现一致；0.25 是"一个瓣要变化到像素总光的这个比例才够格完全重置历史"。
 - **scatter**：把 distrust 量化到两个 8 位通道，用原子最大散射到 RELAX 双线性会读到的 4 个 texel。坐标严格按 `prevUVSMB = pixelUv + mv`（`RELAX_TemporalAccumulation.cs.hlsl`），所以 RELAX 在时域累积里读到的是**当前像素**的置信度，而不是"上一帧那个位置的表面"的置信度。多对一时取最强 distrust，偏保守。
 - **resolve**：解包成两张 R8，只给时域累积阶段；空间趟和视口通道仍读 pack 出来的当前帧置信度。所以 `Confidence` 通道显示的不是时域累积实际读到的那张，验收时要区分。
@@ -165,7 +165,7 @@ RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对�
 
 | 编号 | RTXDI | 当前 | 状态 |
 | --- | --- | --- | --- |
-| C1 空间滤波 | 4 趟 à-trous，`step = 1<<passIndex`（1/2/4/8），3×3 三角核，除以权重和，两张梯度缓冲 ping-pong | 同左 | **已实现** |
+| C1 空间滤波 | 4 趟 à-trous，`step = 1<<passIndex`（1/2/4/8），3×3 三角核，除以权重和，两张梯度缓冲 ping-pong | 原始梯度直读 | **暂时关闭**，待原始梯度定位完成后恢复 |
 | C2 映射 | `reference += darknessBias`、先 `max(g, 0)`、从探针分辨率**双线性升采样**、`pow(·, sensitivity)` | 同左 | **已实现** |
 | C3 时域滤波 | 读上一帧置信度（按运动矢量重投影），在 `pow(x, 0.25)` 空间 `lerp(prev, cur, blendFactor)` | 同左，读图走 `ReadPreviousImage` | **已实现** |
 | C4 参数 | `darknessBias` / `sensitivity` / `blendFactor` 独立可调 | shader 顶部常量 | 待接 `DenoisingSettings` |
@@ -176,16 +176,13 @@ C3 不只是平滑：灯开关这类单帧事件只产生一帧梯度，立即�
 
 ### 对齐顺序
 
-这轮不会一次做完，按下面分批，每批都能单独验收：
-
-1. **G1、G2、G3、G4**：**已完成**。选区改成一个 (像素, 帧) 对，双向各用目标帧的灯光与 TLAS，材质用来源帧的 G-buffer，类型变化随双向一起覆盖。剩下的 C2、C4 见第 5 节。
-2. **C1、C3**：à-trous 加时域滤波，需要多一张梯度缓冲和两张持久 R8；这一步之后 `Confidence` 通道才和参考可比。
-3. **G3**：**已做**（材质三张贴上一帧拷贝，4K 约 95 MiB）。几何法线和阴影起点偏移按约定用当前帧近似，出现自遮挡或背面误判再加。
-4. **G4、G5**：类型变化和发光网格，随第 2 步的发光网格复测约定一起做。
+1. **G1–G4、C2、C3 已接入**。双向复测、置信度映射和短时域平滑都已工作。
+2. **C1**。定位相机移动时的原始梯度残差，再恢复四趟空间滤波并复查轮廓和运动阴影。
+3. **C4、G5**。滤波参数接入 `DenoisingSettings`。发光网格按第 2 节的几何和纹理历史约定接入。
 
 ## 6. 静态场景置信度不收敛的定位（2026-12-01）
 
-### 现象
+### 修复前的现象
 
 静止场景里置信度长期停在低位不收敛。`Gradient` 视图整片品红，即 `Δdiff/refDiff` 和 `Δspec/refSpec` 都接近 1；`Confidence` 视图左下半绿（specular distrust）、右上偏红（diffuse distrust）。
 
@@ -198,14 +195,12 @@ C3 不只是平滑：灯开关这类单帧事件只产生一帧梯度，立即�
 | 假设 | 证据 | 结论 |
 | --- | --- | --- |
 | 灯光重建失败 / 背对 / 灯缺失 / 零辐射 | 四个出口计数恒为 0 | 排除 |
-| 射线自交（目标帧全被判遮挡） | `occluded = 96 / 88366` | 排除 |
+| 射线自交通常导致目标帧被判遮挡 | `occluded = 96 / 88366` | 无法解释当时的大面积满额梯度 |
 | 分流逻辑本身有错 | `evaluated = traced + noRay` 精确成立 | 排除 |
 | NaN 污染 | `nan = 0` | 排除 |
 | 满额差异另有来源 | `fullChange` 与 `noRay` 精确相等 | 收敛到"目标帧 BRDF 算出来是 0" |
 | 是视线还是灯光导致的那 0 | `facingLight = 0`，`facingEye = noRay` 精确相等 | 是 `dot(N, V) <= 0` |
-| 是位置重建还是法线取错 | `facingEyeCurrent = 0`，`facingEyePrevious` 等于全部 | **来源=上一帧那条路径的 `V` 错了** |
-
-最后一行同时证明 `PreviousReceiverPosition`（上一帧世界位置反投影）是可靠的：来源=当前样本那条路径用的是当前法线加重建位置，零失败。
+| 哪条复测分支触发 | `facingEyeCurrent = 0`，`facingEyePrevious` 等于全部 | 异常集中在使用上一帧相机的分支。按当时 shader 的 `targetPrevious = !probe.FromPrevious`，它对应本帧样本向上一帧复测 |
 
 ### 根因
 
@@ -221,33 +216,18 @@ C3 不只是平滑：灯开关这类单帧事件只产生一帧梯度，立即�
 
 通过 `dot(N, V)` 的那部分同样用错了 `V`，GGX 波瓣整瓣偏差，这才是"specular 系统性失真、diffuse 几乎不动"的来源。
 
-### 修复方案
+### 本轮修复
 
-`ViewData` 补一个上一帧视图矩阵的逆，和已有的 `m_invView` 对称——`m_prevView` 本来就从 `ViewBindingSystem` 的 `previous.m_worldToView` 拷过来，逆没有一起提供：
+- 从 C++ 上传 `prevInvView`，用 `mul(invView, viewOrigin)` 或对应的上一帧矩阵求相机位置。BRDF 使用来源帧相机和原始采样点计算 `V`。旧采样点用其实际光栅像素、历史深度和上一帧 jitter 反投影。 [视图数据上传](../Engine/Code/RunTime/Feature/Render/Binding/View/ViewBindingSystem.cpp#L93-L95) · [来源帧视线](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L128-L145)
+- 旧样本向本帧复测时，在它原来的世界位置上加接收面位移。静止时这段位移应为零，前后两帧的亚像素光栅落点差异不会直接进入复测位置。 [接收点搬运](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L146-L151)
+- `Gradient` 视图用红色显示镜面相对梯度、蓝色显示漫反射相对梯度，两路都变化时显示紫色。去掉了绿色镜面占比，并暂时关闭四趟空间滤波。原来的步长 1/2/4/8 会让单个探针的差值覆盖约 `62×62` 个渲染像素，关闭后可直接看到产生差值的 `2×2` 探针。 [调试颜色映射](../Engine/Asset/Shaders/Tonemap/Tonemap.hlsl#L116-L128)
 
-```cpp
-// ViewBindingSystem.cpp，紧跟 m_prevView 之后
-data.m_prevInvView = Math::Inverse(previous.m_worldToView);
-```
+### 编辑器验证与待查现象
 
-同时给 `ViewData.h` / `ViewData.hlsli` 加字段，更新 `sizeof` 断言（736 → 800）和后面的 `offsetof`。
-
-着色器按工程里现成的写法取，不再自己推矩阵约定：
-
-```hlsl
-const float3 eye = probe.FromPrevious
-    ? mul(view.prevInvView, float4(0.0, 0.0, 0.0, 1.0)).xyz
-    : mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
-```
-
-视向量属于**着色输入**，必须取自样本的来源帧（和 `RAB_Surface` 里 `viewDir` 与 `normal`、`material` 一起从来源帧 G-buffer 读出是一个道理），否则相机动一下就会把一个纯视角变化报成光照变化。
-
-### 验收这一处
-
-- `facingEye` / `noRay` / `fullChange` 三项应一起归零（当前三者精确同源）；
-- `traced ≈ evaluated`，`cleanMatch` 明显上升。
-
-若修完 `cleanMatch` 仍只有三四成、中间地带依旧很大，剩下的才是真正的 specular 口径问题：`history.Luminance.y` 只记录"灯采样"这一路，而最终显示的 specular 是"灯采样 + GGX 追踪"两路 MIS 之和。等 ReSTIR DI 把两路合并后口径自然一致。
+- 在方向光加面光源的场景中，相机和场景静止时，原始梯度大部分回到接近黑色。剩余少量亮紫点集中在球体轮廓处。移动投影物体、开关或调整灯光以及移动面光源的观察结果符合预期。这轮验证来自编辑器画面，旧计数器尚未复测。
+- 仅移动相机时，静止平面内部仍会短暂闪紫色。灯光和 TLAS 已按目标帧绑定，当前近似项包括由 FP16 运动量回推的接收点，以及取自本帧的几何法线和阴影起点偏移。目前优先怀疑回推误差引起的射线自交。具体原因待验证。 [静止接收点判断](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L81-L105) · [射线起点](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingLighting.hlsli#L27-L39)
+- 继续定位时，在场景静止、只移动相机的条件下临时让复测保留来源样本的原始世界位置。观察平面内的紫点是否消失，并区分满额差值来自射线前的零贡献，还是射线判定被遮挡。原始梯度稳定后恢复空间滤波。
+- 两侧梯度都比较灯光采样分支。最终镜面信号额外包含 GGX 分支，这会限制置信度覆盖到的高光变化。 [缓存亮度定义](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L117-L130)
 
 ## 实施时确定的细节
 

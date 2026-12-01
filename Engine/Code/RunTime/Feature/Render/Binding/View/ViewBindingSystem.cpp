@@ -92,6 +92,7 @@ namespace Spark::Render
             data.m_deltaTime    = time.m_deltaTime;
             data.m_temporalHistoryValid = previous.m_valid ? 1u : 0u;
             data.m_prevInvViewProj = Math::Inverse(prevViewProjection);
+            data.m_prevInvView = Math::Inverse(previous.m_worldToView);
             return data;
         }
 

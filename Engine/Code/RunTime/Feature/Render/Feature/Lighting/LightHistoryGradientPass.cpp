@@ -17,56 +17,6 @@ namespace Spark::Render
     {
         //! Fraction of the previous far viewZ, the same convention as TAA's depth bias.
         constexpr float kDepthRejectionBias = 0.001f;
-        constexpr uint32_t kFilterPassCount = 4;
-
-        using GradientFilterTag0 = PassTag<HashString{"LightHistoryGradientFilter0"}.value()>;
-        using GradientFilterTag1 = PassTag<HashString{"LightHistoryGradientFilter1"}.value()>;
-        using GradientFilterTag2 = PassTag<HashString{"LightHistoryGradientFilter2"}.value()>;
-        using GradientFilterTag3 = PassTag<HashString{"LightHistoryGradientFilter3"}.value()>;
-
-        void CreateProbeImage(ComputePassScopes& pass, const RHI::AttachmentId& name)
-        {
-            const auto size = pass.GetRenderSize();
-            const auto probeCount = [](int size)
-            {
-                return (static_cast<uint32_t>(size) + LightHistoryConfidence::kProbeBlockSize - 1)
-                    / LightHistoryConfidence::kProbeBlockSize;
-            };
-            auto desc = RHI::ImageDescriptor::Create2D(RHI::ImageBindFlags::ShaderReadWrite,
-                probeCount(size.x), probeCount(size.y), LightHistoryConfidence::kGradientFormat);
-            desc.m_sharedQueueMask = RHI::HardwareQueueClassMask::Graphics;
-            pass.CreateImage(name, desc);
-        }
-
-        //! One A-trous pass: source is read, destination written, the stride doubles per pass.
-        template <typename Tag>
-        void AddGradientFilter(PassContext& ctx, const char* name, const Ptr<Resource::ShaderAsset>& shader,
-            const RHI::AttachmentId& source, const RHI::AttachmentId& destination, uint32_t stepShift)
-        {
-            RegisterComputePass<Tag>(ctx, ObjectName(name))
-                .Queue(RHI::HardwareQueueClass::Graphics)
-                .ComputeShader(shader)
-                .Build([source, destination, stepShift](ComputePassScopes& pass)
-                {
-                    const auto size = pass.GetRenderSize();
-                    if (size.x <= 0 || size.y <= 0)
-                    {
-                        return;
-                    }
-                    const uint32_t width = (static_cast<uint32_t>(size.x)
-                        + LightHistoryConfidence::kProbeBlockSize - 1) / LightHistoryConfidence::kProbeBlockSize;
-                    const uint32_t height = (static_cast<uint32_t>(size.y)
-                        + LightHistoryConfidence::kProbeBlockSize - 1) / LightHistoryConfidence::kProbeBlockSize;
-                    auto scope = pass.Scope();
-                    scope.ReadImage(source).Bind(RHI::InputName("g_Input"));
-                    scope.WriteImage(destination).Bind(RHI::InputName("g_Output"));
-                    scope.Constant(RHI::InputName("size"), eastl::array<uint32_t, 2>{ width, height });
-                    scope.Constant(RHI::InputName("stepShift"), stepShift);
-                    scope.Dispatch(width, height);
-                    scope.Close();
-                })
-                .Finalize();
-        }
     }
 
     void LightHistoryGradientPass::SetUp(PassContext& ctx)
@@ -104,8 +54,10 @@ namespace Spark::Render
                 };
                 const uint32_t width = probeCount(size.x);
                 const uint32_t height = probeCount(size.y);
-                CreateProbeImage(pass, LightHistoryConfidence::Gradient);
-                CreateProbeImage(pass, LightHistoryConfidence::GradientScratch);
+                auto gradient = RHI::ImageDescriptor::Create2D(RHI::ImageBindFlags::ShaderReadWrite,
+                    width, height, LightHistoryConfidence::kGradientFormat);
+                gradient.m_sharedQueueMask = RHI::HardwareQueueClassMask::Graphics;
+                pass.CreateImage(LightHistoryConfidence::Gradient, gradient);
 
                 const bool hasLights = pass.ImportShared<LightBufferTag>(RHI::AttachmentId("SceneLights"));
                 const auto sceneResource = FindReadyResource<RayTracingSceneTag>(rhiContext);
@@ -175,24 +127,5 @@ namespace Spark::Render
                 scope.Close();
             })
             .Finalize();
-
-        auto filterShader = assets->LoadAsset<Resource::ShaderAsset>(
-            Resource::AssetId::Of<Resource::ShaderAsset>("engine://Shaders/Lighting/LightHistoryGradientFilter.hlsl"));
-        if (!filterShader)
-        {
-            LOG_ERROR("[LightHistoryGradientPass] Failed to load shader LightHistoryGradientFilter.hlsl.");
-            return;
-        }
-        // An even pass count leaves the filtered gradient in Gradient, where the confidence
-        // mapping reads it. The stride doubles each pass, as in RTXDI's FilterGradientsPass.
-        static_assert(kFilterPassCount == 4, "The ping-pong below assumes an even pass count.");
-        AddGradientFilter<GradientFilterTag0>(ctx, "LightHistoryGradientFilter0", filterShader,
-            LightHistoryConfidence::Gradient, LightHistoryConfidence::GradientScratch, 0u);
-        AddGradientFilter<GradientFilterTag1>(ctx, "LightHistoryGradientFilter1", filterShader,
-            LightHistoryConfidence::GradientScratch, LightHistoryConfidence::Gradient, 1u);
-        AddGradientFilter<GradientFilterTag2>(ctx, "LightHistoryGradientFilter2", filterShader,
-            LightHistoryConfidence::Gradient, LightHistoryConfidence::GradientScratch, 2u);
-        AddGradientFilter<GradientFilterTag3>(ctx, "LightHistoryGradientFilter3", filterShader,
-            LightHistoryConfidence::GradientScratch, LightHistoryConfidence::Gradient, 3u);
     }
 }

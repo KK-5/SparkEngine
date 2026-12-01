@@ -71,6 +71,13 @@ bool LoadCandidate(Texture2D<uint2> identity, Texture2D<float4> data, int2 pixel
     return true;
 }
 
+float3 PreviousViewUVToWorld(ViewData view, float2 previousViewUV, float deviceZ)
+{
+    const float2 ndc = previousViewUV * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 world = mul(view.prevInvViewProj, float4(ndc, deviceZ, 1.0));
+    return world.xyz / world.w;
+}
+
 float3 PreviousReceiverPosition(ViewData view, TemporalSurface surface, float2 previousViewUV,
     float previousViewZ, float3 currentWorldPosition)
 {
@@ -95,9 +102,7 @@ float3 PreviousReceiverPosition(ViewData view, TemporalSurface surface, float2 p
     const float deviceZ = params.z > 0.5
         ? params.x + params.y / previousViewZ
         : params.x * previousViewZ + params.y;
-    const float2 ndc = previousViewUV * float2(2.0, -2.0) + float2(-1.0, 1.0);
-    const float4 world = mul(view.prevInvViewProj, float4(ndc, deviceZ, 1.0));
-    return world.xyz / world.w;
+    return PreviousViewUVToWorld(view, previousViewUV, deviceZ);
 }
 
 void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
@@ -122,11 +127,29 @@ void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
 
     const float3 currentWorldPosition = SvPositionToWorld(
         view, float4(float2(probe.Receiver.Pixel) + 0.5, probe.Receiver.DeviceZ, 1.0));
-    // Shade the surface where it is in the target frame.
-    const float3 targetWorldPosition = targetPrevious
-        ? PreviousReceiverPosition(view, probe.Receiver, probe.PreviousViewUV, probe.PreviousViewZ, currentWorldPosition)
-        : currentWorldPosition;
-    if (!all(isfinite(targetWorldPosition)))
+    const float4 viewOrigin = float4(0.0, 0.0, 0.0, 1.0);
+    float3 sourceEye = mul(view.invView, viewOrigin).xyz;
+    float3 sourceWorldPosition = currentWorldPosition;
+    if (probe.FromPrevious)
+    {
+        // Use the raster sample whose material and luminance were cached.
+        const float previousDeviceZ = g_PreviousDepth.Load(int3(probe.PreviousPixel, 0));
+        if (!(previousDeviceZ > 0.0))
+        {
+            return;
+        }
+        const float2 previousRasterUV = TemporalBufferPixelToViewUV(view, float2(probe.PreviousPixel) + 0.5);
+        const float2 sourceViewUV = previousRasterUV - TemporalNDCToUVDelta(view.temporalAAJitter.zw);
+        sourceWorldPosition = PreviousViewUVToWorld(view, sourceViewUV, previousDeviceZ);
+        sourceEye = mul(view.prevInvView, viewOrigin).xyz;
+    }
+    const float3 previousReceiver = PreviousReceiverPosition(
+        view, probe.Receiver, probe.PreviousViewUV, probe.PreviousViewZ, currentWorldPosition);
+    const float3 receiverMotion = currentWorldPosition - previousReceiver;
+    // Move the exact cached sample point with the receiver. Using the current raster
+    // sample directly would turn subpixel jitter into a lighting change.
+    const float3 targetWorldPosition = probe.FromPrevious ? sourceWorldPosition + receiverMotion : previousReceiver;
+    if (!all(isfinite(sourceWorldPosition)) || !all(isfinite(targetWorldPosition)))
     {
         return;
     }
@@ -168,15 +191,9 @@ void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
     material.DiffuseColor = gbuffer.DiffuseColor;
     material.SpecularColor = gbuffer.SpecularColor;
 
-    // The view direction belongs to the frame the sample was shaded in, not the one it is
-    // retested in: a camera move is not a lighting change. ViewData has no previous-frame
-    // inverse view matrix yet, so both branches still take an approximation; the plan doc
-    // records the correction.
-    const float3 eye = targetPrevious
-        ? -mul(view.prevView[3].xyz, (float3x3)view.prevView)
-        : mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    // Hold the source view direction fixed so camera motion does not become a lighting change.
     const BRDFResult brdf = EvaluateRayTracingBRDF(
-        material, normalize(eye - targetWorldPosition), lightSample.Direction);
+        material, normalize(sourceEye - sourceWorldPosition), lightSample.Direction);
     // Same conditional PDF as the cached estimate. The selection PMF and the MIS weight
     // belong to the shaded output and would introduce unrelated changes here.
     const float3 incident = lightSample.Radiance / lightSample.Pdf;

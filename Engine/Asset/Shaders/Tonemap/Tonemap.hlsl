@@ -115,9 +115,7 @@ float4 PSMain(VSOutput input) : SV_Target0
     [branch]
     if (g_Scope.showGradient != 0)
     {
-        // Each lobe's own relative change, and how much of the probe is specular: blue is the
-        // diffuse change, red the specular one, green tells whether that lobe is degenerate.
-        // All three are ratios, so the view needs no exposure.
+        // Relative gradient per lobe: red for specular, blue for diffuse.
         const uint blockSize = max(g_Scope.gradientBlockSize, 1u);
         uint gradientWidth;
         uint gradientHeight;
@@ -126,9 +124,8 @@ float4 PSMain(VSOutput input) : SV_Target0
         const int2 probe = clamp(localPixel / int(blockSize), int2(0, 0),
             int2(gradientWidth, gradientHeight) - 1);
         const float4 gradient = max(g_LightGradient.Load(int3(probe, 0)), 0.0);
-        const float total = max(gradient.z + gradient.w, 1e-6);
         const float2 relative = gradient.xy / max(gradient.zw, 1e-6);
-        return float4(OETF(saturate(float3(relative.y, gradient.w / total, relative.x))), 1.0);
+        return float4(OETF(saturate(float3(relative.y, 0.0, relative.x))), 1.0);
     }
 
     float3 hdr = g_SceneColor.Load(px).rgb * g_SceneWeight;
