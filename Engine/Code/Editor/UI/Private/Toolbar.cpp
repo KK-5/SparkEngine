@@ -401,6 +401,7 @@ namespace Editor
             {Icons::Icon::ViewWireframe,  "Wireframe",      std::nullopt},
             {Icons::Icon::ViewNormal,     "Normals",        ViewportRenderMode::Normals},
             {Icons::Icon::ViewOcclusion,  "Confidence",     ViewportRenderMode::Confidence},
+            {Icons::Icon::ViewComplexity, "Gradient",       ViewportRenderMode::Gradient},
             {Icons::Icon::ViewOcclusion,  "Occlusion",      std::nullopt},
             {Icons::Icon::ViewComplexity, "Complexity",     std::nullopt},
         };

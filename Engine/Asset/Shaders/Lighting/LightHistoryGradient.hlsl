@@ -1,6 +1,8 @@
-// Retests current-frame light samples against the previous lights and TLAS.
-// Current GBuffer inputs stay transient. A removed light has a known zero
-// contribution, so its cached sample can also contribute without a ray.
+// Re-evaluates one stored light sample per probe block in the other frame and reports the
+// difference as that block's gradient. The pair comes from the shared surface validation
+// with radius 0, so both sides describe one surface one frame apart. The sample, its cached
+// luminance and the material it was shaded with all come from the same frame: this one, or
+// the persisted previous one.
 #include <Shaders/ViewBindings.hlsli>
 #include <Shaders/Lib/DeferredShadingCommon.hlsli>
 #include <Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli>
@@ -14,6 +16,7 @@ struct ScopeParameters
     uint  previousSamplesValid;
     uint  previousSampleDataValid;
     uint  previousDepthValid;
+    uint  previousMaterialValid;
     uint  previousSceneValid;
     uint  lightingReady;
     float depthRejectionBias;
@@ -33,31 +36,39 @@ Texture2D<float4>            g_GBufferBaseColor           : register(t9, space2)
 Texture2D<float4>            g_GBufferGeometricNormal     : register(t10, space2);
 Texture2D<float4>            g_GBufferShadowOriginOffset  : register(t11, space2);
 RaytracingAccelerationStructure g_PreviousScene          : register(t12, space2);
+Texture2D<float4>            g_PreviousGBufferNormal      : register(t13, space2);
+Texture2D<float4>            g_PreviousGBufferSurface     : register(t14, space2);
+Texture2D<float4>            g_PreviousGBufferBaseColor   : register(t15, space2);
+RaytracingAccelerationStructure g_CurrentScene           : register(t16, space2);
 
 // xy: contribution delta, zw: corresponding brighter reference per signal.
 RWTexture2D<float4> g_Gradient : register(u0, space2);
 
-struct ShadowProbe
+struct ProbeCandidate
 {
-    RayDesc Ray;
-    float2 CurrentLuminance;
-    float2 PreviousUnoccluded;
-    float2 GradientBound;
-    float Score;
+    TemporalSurface Receiver;
+    int2            PreviousPixel;
+    float2          PreviousViewUV;
+    float           PreviousViewZ;
+    uint            Slot;
+    float2          Luminance;
+    float           Score;
+    bool            FromPrevious;
 };
 
-void IncludeGradient(float2 current, float2 previous, inout float4 gradient)
+// A pixel's cached sample, if this pass can re-evaluate that kind of light.
+bool LoadCandidate(Texture2D<uint2> identity, Texture2D<float4> data, int2 pixel, bool previousFrame,
+    out uint slot, out float2 luminance)
 {
-    const float2 delta = abs(current - previous);
-    const float2 reference = max(current, previous);
-    if (delta.x > gradient.x || (delta.x == gradient.x && reference.x > gradient.z))
+    const uint packed = identity.Load(int3(pixel, 0)).x;
+    slot = packed - 1u;
+    luminance = 0.0;
+    if (packed == 0u || !IsAnalyticLight(GetLightBySlot(slot, previousFrame).type))
     {
-        gradient.xz = float2(delta.x, reference.x);
+        return false;
     }
-    if (delta.y > gradient.y || (delta.y == gradient.y && reference.y > gradient.w))
-    {
-        gradient.yw = float2(delta.y, reference.y);
-    }
+    luminance = data.Load(int3(pixel, 0)).zw;
+    return true;
 }
 
 float3 PreviousReceiverPosition(ViewData view, TemporalSurface surface, float2 previousViewUV,
@@ -89,66 +100,65 @@ float3 PreviousReceiverPosition(ViewData view, TemporalSurface surface, float2 p
     return world.xyz / world.w;
 }
 
-void ConsiderCurrentSample(ViewData view, TemporalSurface receiver, float2 previousViewUV,
-    float previousViewZ, inout float4 gradient, inout ShadowProbe best)
+void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
 {
-    const int2 pixel = receiver.Pixel;
-    const uint2 packed = g_SampleIdentity.Load(int3(pixel, 0));
-    if (packed.x == 0u)
+    const bool targetPrevious = !probe.FromPrevious;
+
+    // The material belongs to the frame the sample came from, so both shadings use one BRDF.
+    GBufferData gbuffer;
+    if (probe.FromPrevious)
+    {
+        gbuffer = DecodeGBufferData(g_PreviousGBufferNormal, g_PreviousGBufferSurface,
+            g_PreviousGBufferBaseColor, probe.PreviousPixel);
+    }
+    else
+    {
+        gbuffer = DecodeGBufferData(g_GBufferNormal, g_GBufferSurface, g_GBufferBaseColor, probe.Receiver.Pixel);
+    }
+    if (gbuffer.ShadingModelID != SHADINGMODELID_DEFAULT_LIT)
     {
         return;
     }
 
-    const uint slot = packed.x - 1u;
-    const LightData currentLight = GetLightBySlot(slot, false);
-    if (!IsAnalyticLight(currentLight.type))
+    const float3 currentWorldPosition = SvPositionToWorld(
+        view, float4(float2(probe.Receiver.Pixel) + 0.5, probe.Receiver.DeviceZ, 1.0));
+    // Shade the surface where it is in the target frame.
+    const float3 targetWorldPosition = targetPrevious
+        ? PreviousReceiverPosition(view, probe.Receiver, probe.PreviousViewUV, probe.PreviousViewZ, currentWorldPosition)
+        : currentWorldPosition;
+    if (!all(isfinite(targetWorldPosition)))
     {
         return;
     }
 
-    const float4 record = g_SampleData.Load(int3(pixel, 0));
-    const LightData previousLight = GetLightBySlot(slot, true);
-    if (previousLight.type == LIGHT_TYPE_INVALID)
-    {
-        IncludeGradient(record.zw, 0.0, gradient);
-        return;
-    }
-    if (previousLight.type != currentLight.type)
-    {
-        return;
-    }
+    const LightData targetLight = GetLightBySlot(probe.Slot, targetPrevious);
+    const float4 record = probe.FromPrevious
+        ? g_PreviousSampleData.Load(int3(probe.PreviousPixel, 0))
+        : g_SampleData.Load(int3(probe.Receiver.Pixel, 0));
+    LightSampleLocation location;
+    location.LightSlotId = probe.Slot;
+    location.PrimitiveIndex = 0u;
+    location.Coordinates = record.xy;
 
-    const GBufferData gbuffer = DecodeGBufferData(g_GBufferNormal, g_GBufferSurface, g_GBufferBaseColor, pixel);
-    const float3 currentWorldPosition = SvPositionToWorld(view, float4(float2(pixel) + 0.5, receiver.DeviceZ, 1.0));
-    const float3 previousWorldPosition = PreviousReceiverPosition(view, receiver, previousViewUV, previousViewZ, currentWorldPosition);
-    if (!all(isfinite(previousWorldPosition)))
-    {
-        return;
-    }
+    // Geometric normal and shadow origin offset are not persisted: this frame's approximate them.
+    GeometrySurface surface = (GeometrySurface)0;
+    surface.WorldPosition = targetWorldPosition;
+    surface.WorldGeometricNormal = normalize(DecodeNormal(
+        g_GBufferGeometricNormal.Load(int3(probe.Receiver.Pixel, 0)).xyz));
+    const float3 shadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(probe.Receiver.Pixel, 0)).xyz;
 
     LightSamplingContext context;
-    context.WorldPosition = previousWorldPosition;
+    context.WorldPosition = targetWorldPosition;
     context.MaterialMipLevel = 0.0;
     context.TwoSidedEmission = true;
-    LightSampleLocation location;
-    location.LightSlotId = slot;
-    location.PrimitiveIndex = packed.y;
-    location.Coordinates = record.xy;
     LightSample lightSample;
-    if (!ReconstructAnalyticLightSample(context, location, DecodeAnalyticLight(previousLight), lightSample))
-    {
-        IncludeGradient(record.zw, 0.0, gradient);
-        return;
-    }
-
-    GeometrySurface surface = (GeometrySurface)0;
-    surface.WorldPosition = previousWorldPosition;
-    surface.WorldGeometricNormal = normalize(DecodeNormal(g_GBufferGeometricNormal.Load(int3(pixel, 0)).xyz));
-    const float3 shadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz;
-    if ((!any(shadowOriginOffset != 0.0) && dot(surface.WorldGeometricNormal, lightSample.Direction) <= 0.0)
+    if (targetLight.type == LIGHT_TYPE_INVALID
+        || !ReconstructAnalyticLightSample(context, location, DecodeAnalyticLight(targetLight), lightSample)
+        || (!any(shadowOriginOffset != 0.0) && dot(surface.WorldGeometricNormal, lightSample.Direction) <= 0.0)
         || !(lightSample.Pdf > 0.0) || !any(lightSample.Radiance > 0.0))
     {
-        IncludeGradient(record.zw, 0.0, gradient);
+        // The target frame contributes nothing: the whole cached value is the change.
+        gradient = float4(probe.Luminance, probe.Luminance);
         return;
     }
 
@@ -157,63 +167,37 @@ void ConsiderCurrentSample(ViewData view, TemporalSurface receiver, float2 previ
     material.Inputs.Roughness = gbuffer.Roughness;
     material.DiffuseColor = gbuffer.DiffuseColor;
     material.SpecularColor = gbuffer.SpecularColor;
-    const float3 eye = mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
-    const BRDFResult brdf = EvaluateRayTracingBRDF(material, normalize(eye - currentWorldPosition), lightSample.Direction);
-    // Same conditional PDF as the cached estimate. The selection PMF and MIS weight
+
+    // The view direction belongs to the frame the sample was shaded in, not the one it is
+    // retested in: a camera move is not a lighting change. ViewData has no previous-frame
+    // inverse view matrix yet, so both branches still take an approximation; the plan doc
+    // records the correction.
+    const float3 eye = targetPrevious
+        ? -mul(view.prevView[3].xyz, (float3x3)view.prevView)
+        : mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    const BRDFResult brdf = EvaluateRayTracingBRDF(
+        material, normalize(eye - targetWorldPosition), lightSample.Direction);
+    // Same conditional PDF as the cached estimate. The selection PMF and the MIS weight
     // belong to the shaded output and would introduce unrelated changes here.
     const float3 incident = lightSample.Radiance / lightSample.Pdf;
-    const float2 unoccluded = float2(LuminanceRec709(brdf.Diffuse * incident), LuminanceRec709(brdf.Specular * incident));
+    const float2 unoccluded = float2(
+        LuminanceRec709(brdf.Diffuse * incident), LuminanceRec709(brdf.Specular * incident));
 
+    float2 contribution = unoccluded;
     RayTracingLightingSettings settings;
-    settings.RayBias = max(1e-4, max(abs(previousWorldPosition.x),
-        max(abs(previousWorldPosition.y), abs(previousWorldPosition.z))) * 2e-6);
+    settings.RayBias = max(1e-4, max(abs(targetWorldPosition.x),
+        max(abs(targetWorldPosition.y), abs(targetWorldPosition.z))) * 2e-6);
     settings.MaxDistance = 1e30;
     settings.InstanceMask = 0xFF;
     RayDesc ray;
-    if (!any(unoccluded > 0.0) || !MakeSampledLightShadowRay(surface, lightSample, settings, shadowOriginOffset, ray))
+    if (any(unoccluded > 0.0) && MakeSampledLightShadowRay(surface, lightSample, settings, shadowOriginOffset, ray))
     {
-        IncludeGradient(record.zw, unoccluded, gradient);
-        return;
+        const bool visible = targetPrevious
+            ? TraceOpaqueVisibility(g_PreviousScene, ray, 0xFF)
+            : TraceOpaqueVisibility(g_CurrentScene, ray, 0xFF);
+        contribution = visible ? unoccluded : 0.0;
     }
-
-    // Opaque visibility makes the target either zero or unoccluded. This bound
-    // also gives currently shadowed samples (zero cached luminance) a chance.
-    const float2 bound = max(record.zw, abs(record.zw - unoccluded));
-    const float score = max(bound.x, bound.y);
-    if (score > best.Score)
-    {
-        best.Ray = ray;
-        best.CurrentLuminance = record.zw;
-        best.PreviousUnoccluded = unoccluded;
-        best.GradientBound = bound;
-        best.Score = score;
-    }
-}
-
-void IncludeRemovedLight(ViewData view, int2 previousPixel, float previousViewZ, float depthError, inout float4 gradient)
-{
-    const uint packedSlot = g_PreviousSampleIdentity.Load(int3(previousPixel, 0)).x;
-    if (packedSlot == 0u)
-    {
-        return;
-    }
-
-    const uint slot = packedSlot - 1u;
-    // An emissive mesh can lose its old slot when its geometry or texture changes.
-    if (!IsAnalyticLight(GetLightBySlot(slot, true).type))
-    {
-        return;
-    }
-
-    const LightData currentLight = GetLightBySlot(slot, false);
-    const bool extinguished = currentLight.type == LIGHT_TYPE_INVALID
-        || !any(currentLight.color * currentLight.intensity > 0.0);
-    if (extinguished
-        && IsTemporalDepthConsistent(previousViewZ, g_PreviousDepth.Load(int3(previousPixel, 0)),
-            view.prevInvDeviceZToViewZ, depthError, g_Scope.depthRejectionBias))
-    {
-        IncludeGradient(0.0, g_PreviousSampleData.Load(int3(previousPixel, 0)).zw, gradient);
-    }
+    gradient = float4(abs(probe.Luminance - contribution), max(probe.Luminance, contribution));
 }
 
 [numthreads(8, 8, 1)]
@@ -232,7 +216,8 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     float4 gradient = 0.0;
-    if (g_Scope.lightingReady == 0 || g_Scope.previousDepthValid == 0 || view.temporalHistoryValid == 0)
+    if (g_Scope.lightingReady == 0 || g_Scope.previousDepthValid == 0 || g_Scope.previousMaterialValid == 0
+        || g_Scope.previousSceneValid == 0 || view.temporalHistoryValid == 0)
     {
         g_Gradient[dispatchThreadId.xy] = gradient;
         return;
@@ -243,8 +228,11 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     validation.DepthRejectionBias = g_Scope.depthRejectionBias;
     validation.MotionRejectionPixels = 0.0;
     const bool previousSamplesReady = g_Scope.previousSamplesValid != 0 && g_Scope.previousSampleDataValid != 0;
-    const bool previousSceneReady = g_Scope.previousSceneValid != 0;
-    ShadowProbe best = (ShadowProbe)0;
+
+    // The block's brightest cached sample on either side. The current side has to beat both
+    // the running best and its own previous side, so a tie goes to the previous frame.
+    ProbeCandidate best = (ProbeCandidate)0;
+    best.Receiver.Pixel = -1;
 
     [loop]
     for (int y = 0; y < blockSize; ++y)
@@ -270,7 +258,8 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
                 continue;
             }
 
-            const TemporalMotionSelection motion = SelectTemporalMotion(view, minPx, maxPx, receiver, g_Depth, g_Velocity, 0u);
+            const TemporalMotionSelection motion = SelectTemporalMotion(
+                view, minPx, maxPx, receiver, g_Depth, g_Velocity, 0u);
             const TemporalHistoryValidation paired = ValidateTemporalHistory(view, minPx, maxPx,
                 receiver, motion, g_Depth, g_Velocity, g_PreviousDepth, validation);
             if (!paired.Valid)
@@ -285,27 +274,57 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             {
                 continue;
             }
-
-            if (previousSceneReady)
-            {
-                ConsiderCurrentSample(view, receiver, previousViewUV, previousViewZ, gradient, best);
-            }
             const float2 previousRasterUV = previousViewUV + TemporalNDCToUVDelta(view.temporalAAJitter.zw);
-            if (previousSamplesReady && IsTemporalViewUVValid(previousRasterUV))
+            if (!IsTemporalViewUVValid(previousRasterUV))
             {
-                const int2 previousPixel = minPx + int2(floor(previousRasterUV * view.viewSizeAndInvSize.xy));
-                if (all(previousPixel <= maxPx))
-                {
-                    IncludeRemovedLight(view, previousPixel, previousViewZ, VelocityDepthQuantizationError(receiver.Velocity.z), gradient);
-                }
+                continue;
+            }
+            const int2 previousPixel = minPx + int2(floor(previousRasterUV * view.viewSizeAndInvSize.xy));
+            if (any(previousPixel > maxPx))
+            {
+                continue;
+            }
+
+            uint currentSlot;
+            float2 currentLuminance;
+            const bool hasCurrent = LoadCandidate(
+                g_SampleIdentity, g_SampleData, pixel, false, currentSlot, currentLuminance);
+            uint previousSlot = 0u;
+            float2 previousLuminance = 0.0;
+            const bool hasPrevious = previousSamplesReady
+                && LoadCandidate(g_PreviousSampleIdentity, g_PreviousSampleData, previousPixel, true,
+                    previousSlot, previousLuminance);
+            const float currentScore = hasCurrent ? max(currentLuminance.x, currentLuminance.y) : 0.0;
+            const float previousScore = hasPrevious ? max(previousLuminance.x, previousLuminance.y) : 0.0;
+
+            if (currentScore > best.Score && currentScore > previousScore)
+            {
+                best.Receiver = receiver;
+                best.PreviousPixel = previousPixel;
+                best.PreviousViewUV = previousViewUV;
+                best.PreviousViewZ = previousViewZ;
+                best.Slot = currentSlot;
+                best.Luminance = currentLuminance;
+                best.Score = currentScore;
+                best.FromPrevious = false;
+            }
+            else if (previousScore > best.Score)
+            {
+                best.Receiver = receiver;
+                best.PreviousPixel = previousPixel;
+                best.PreviousViewUV = previousViewUV;
+                best.PreviousViewZ = previousViewZ;
+                best.Slot = previousSlot;
+                best.Luminance = previousLuminance;
+                best.Score = previousScore;
+                best.FromPrevious = true;
             }
         }
     }
 
-    if (best.Score > 0.0 && any(best.GradientBound > gradient.xy))
+    if (best.Receiver.Pixel.x >= 0 && best.Score > 0.0)
     {
-        const bool visible = TraceOpaqueVisibility(g_PreviousScene, best.Ray, 0xFF);
-        IncludeGradient(best.CurrentLuminance, visible ? best.PreviousUnoccluded : 0.0, gradient);
+        EvaluateProbe(view, best, gradient);
     }
     g_Gradient[dispatchThreadId.xy] = gradient;
 }

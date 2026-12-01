@@ -10,6 +10,10 @@ namespace Spark::Render
         //!< Denoiser history confidence, inverted for display: red distrusts the diffuse
         //!< history, green the specular one; falls back to Lit when no denoiser runs.
         Confidence,
+        //!< The direct light gradient behind that confidence: red the specular lobe's relative
+        //!< change, green how much of the probe is specular, blue the diffuse lobe's relative
+        //!< change. All ratios, so the view needs no exposure.
+        Gradient,
     };
 
     //! The viewport's requested settings in the world. CameraViewSystem copies them to its views.

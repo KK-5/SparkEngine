@@ -15,6 +15,9 @@ namespace Spark::Render
         //! A zero reference means there is no observation for that signal.
         inline const RHI::AttachmentId Gradient("LightHistoryGradient");
 
+        //! The A-trous filter's ping-pong partner. The filtered result lands in Gradient.
+        inline const RHI::AttachmentId GradientScratch("LightHistoryGradientScratch");
+
         constexpr RHI::Format kGradientFormat = RHI::Format::R32G32B32A32_FLOAT;
 
         //! Pixels per block edge. All candidates are screened with at most one ray per block.

@@ -22,6 +22,7 @@
 #include <View/ViewComponents.h>
 #include <View/ViewportRenderSettings.h>
 
+#include <Feature/Lighting/LightHistoryGradientPass.h>
 #include <Feature/NRD/NRDInputPass.h>
 #include <Feature/NRD/NRDViewOutput.h>
 #include <Feature/PostProcess/PostProcessResources.h>
@@ -98,10 +99,12 @@ namespace Spark::Render
                 auto& rhiContext = *RHI::RHIExecuteContext::Current();
                 bool showNormals = false;
                 bool showConfidence = false;
+                bool showGradient = false;
                 for (auto [view, viewport] : rhiContext.GetView<OutputViewTag, ViewportRenderSettings>(Exclude<DeadTag, ViewInactiveTag>).each())
                 {
                     showNormals = viewport.m_mode == ViewportRenderMode::Normals;
                     showConfidence = viewport.m_mode == ViewportRenderMode::Confidence;
+                    showGradient = viewport.m_mode == ViewportRenderMode::Gradient;
                     break;
                 }
                 // Confidence exists only while the denoiser runs; other frames fall back to Lit.
@@ -113,6 +116,8 @@ namespace Spark::Render
                 s.RenderTarget(RHI::AttachmentId("SwapChain"), clear);
                 s.Constant(RHI::InputName("showNormals"), showNormals ? 1u : 0u);
                 s.Constant(RHI::InputName("showConfidence"), showConfidence ? 1u : 0u);
+                s.Constant(RHI::InputName("showGradient"), showGradient ? 1u : 0u);
+                s.Constant(RHI::InputName("gradientBlockSize"), LightHistoryConfidence::kProbeBlockSize);
                 if (showNormals)
                 {
                     s.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
@@ -122,6 +127,10 @@ namespace Spark::Render
                 {
                     s.ReadImage(NRDInputs::HistoryConfidenceDiffuse).Bind(RHI::InputName("g_DiffConfidence"));
                     s.ReadImage(NRDInputs::HistoryConfidenceSpecular).Bind(RHI::InputName("g_SpecConfidence"));
+                }
+                else if (showGradient)
+                {
+                    s.ReadImage(LightHistoryConfidence::Gradient).Bind(RHI::InputName("g_LightGradient"));
                 }
                 else
                 {

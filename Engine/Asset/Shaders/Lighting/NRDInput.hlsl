@@ -7,6 +7,7 @@ struct ScopeParameters
     uint2 inputSize;
     uint viewIndex;
     uint probeBlockSize;
+    uint previousConfidenceValid;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -17,6 +18,9 @@ Texture2D<float4> g_RawNormalRoughness : register(t2, space2);
 Texture2D<float2> g_RawMotion : register(t3, space2);
 Texture2D<float> g_RawViewZ : register(t4, space2);
 Texture2D<float4> g_LightGradient : register(t5, space2);
+Texture2D<float> g_PreviousDiffConfidence : register(t6, space2);
+Texture2D<float> g_PreviousSpecConfidence : register(t7, space2);
+SamplerState g_LinearSampler : register(s0, space2);
 
 RWTexture2D<float4> g_Diffuse : register(u0, space2);
 RWTexture2D<float4> g_Specular : register(u1, space2);
@@ -25,6 +29,21 @@ RWTexture2D<float4> g_Motion : register(u3, space2);
 RWTexture2D<float> g_DiffConfidence : register(u4, space2);
 RWTexture2D<float> g_SpecConfidence : register(u5, space2);
 RWTexture2D<uint> g_PackedPreviousConfidence : register(u6, space2);
+
+// RTXDI's ConfidencePass parameters. The darkness bias also keeps the division safe for a
+// probe with no observation, and the blend spreads an invalidation over a few frames so a
+// light that turns off does not make the denoiser dip.
+static const float kDarknessBias = 0.01;
+static const float kConfidenceSensitivity = 4.0;
+static const float kConfidenceBlend = 0.5;
+static const float kTemporalPower = 0.25;
+
+// A lobe whose reference is a small part of the probe's contribution cannot judge its own
+// change: that reads as a small number over a small number and reports a full relative change
+// for a rounding error. Floor the denominator at this share of the probe's total instead; the
+// max leaves a dominant lobe's reference untouched. RTXDI only has the absolute bias above,
+// which covers a probe that is dark in both lobes but not a weak lobe of a bright one.
+static const float kDarknessShare = 0.25;
 
 float2 FilterLightConfidence(uint2 pixel)
 {
@@ -43,27 +62,42 @@ float2 FilterLightConfidence(uint2 pixel)
         return 1.0;
     }
 
-    const int blockSize = int(g_Scope.probeBlockSize);
-    const int2 center = localPixel / blockSize;
-    const int2 lastProbe = (viewEnd - viewMin - 1) / blockSize;
-    float4 filtered = 0.0;
-    [unroll]
-    for (int y = -1; y <= 1; ++y)
+    // Upsample the A-trous filtered gradient bilinearly, as the reference does at 1/N scale.
+    uint gradientWidth;
+    uint gradientHeight;
+    g_LightGradient.GetDimensions(gradientWidth, gradientHeight);
+    if (gradientWidth == 0u || gradientHeight == 0u)
     {
-        [unroll]
-        for (int x = -1; x <= 1; ++x)
+        return 1.0;
+    }
+    const float2 gradientUV = ((float2(localPixel) + 0.5) / float(g_Scope.probeBlockSize))
+        / float2(gradientWidth, gradientHeight);
+    float4 gradient = max(g_LightGradient.SampleLevel(g_LinearSampler, gradientUV, 0), 0.0);
+
+    // RTXDI's darkness bias keeps noise on a dark surface from discarding its history; the
+    // share floor does the same for a weak lobe.
+    const float total = max(gradient.z + gradient.w, 1e-6);
+    const float2 reference = max(gradient.zw, kDarknessShare * total) + kDarknessBias;
+    float2 confidence = saturate(1.0 - gradient.xy / reference);
+    confidence = saturate(pow(confidence, kConfidenceSensitivity));
+
+    // A short history on the confidence itself: a light that turns off produces a gradient for
+    // one frame only, and resetting the denoiser at once leaves it biased on that frame.
+    const float2 motion = g_RawMotion.Load(int3(pixel, 0));
+    if (g_Scope.previousConfidenceValid != 0 && kConfidenceBlend < 1.0
+        && all(isfinite(motion)) && !all(motion == kDirectLightingInvalidMotion))
+    {
+        const int2 previousPixel = int2(float2(pixel) + 0.5 + motion * float2(g_Scope.inputSize));
+        if (all(previousPixel >= 0) && all(previousPixel < int2(g_Scope.inputSize)))
         {
-            const int2 probe = center + int2(x, y);
-            if (all(probe >= 0) && all(probe <= lastProbe))
-            {
-                const float weight = float((2 - abs(x)) * (2 - abs(y)));
-                filtered += weight * g_LightGradient.Load(int3(probe, 0));
-            }
+            const float2 previous = pow(float2(
+                g_PreviousDiffConfidence.Load(int3(previousPixel, 0)),
+                g_PreviousSpecConfidence.Load(int3(previousPixel, 0))), kTemporalPower);
+            const float2 blended = lerp(previous, pow(confidence, kTemporalPower), kConfidenceBlend);
+            confidence = pow(saturate(blended), 1.0 / kTemporalPower);
         }
     }
-    // Filter the absolute change and its reference separately before normalization.
-    const float2 relativeChange = saturate(filtered.xy / max(filtered.zw, 1e-6));
-    return pow(1.0 - relativeChange, 4.0);
+    return confidence;
 }
 
 [numthreads(8, 8, 1)]

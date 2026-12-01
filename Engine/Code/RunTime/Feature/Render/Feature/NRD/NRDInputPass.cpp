@@ -95,6 +95,14 @@ namespace Spark::Render
                     scope.ReadImage(LightHistoryConfidence::Gradient).Bind(RHI::InputName("g_LightGradient"));
                     probeBlockSize = LightHistoryConfidence::kProbeBlockSize;
                 }
+                // The previous frame's confidence, reprojected by the motion vector.
+                scope.ReadPreviousImage(NRDInputs::HistoryConfidenceDiffuse)
+                    .Bind(RHI::InputName("g_PreviousDiffConfidence"))
+                    .BindValid(RHI::InputName("previousConfidenceValid"));
+                scope.ReadPreviousImage(NRDInputs::HistoryConfidenceSpecular)
+                    .Bind(RHI::InputName("g_PreviousSpecConfidence"));
+                scope.Sampler(RHI::InputName("g_LinearSampler"), RHI::SamplerState::Create(
+                    RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
                 scope.WriteImage(NRDInputs::Diffuse).Bind(RHI::InputName("g_Diffuse"));
                 scope.WriteImage(NRDInputs::Specular).Bind(RHI::InputName("g_Specular"));
                 scope.WriteImage(NRDInputs::NormalRoughness).Bind(RHI::InputName("g_NormalRoughness"));

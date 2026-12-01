@@ -23,6 +23,8 @@ struct ScopeParameters
     uint viewIndex;
     uint showNormals;
     uint showConfidence;
+    uint showGradient;
+    uint gradientBlockSize;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -35,6 +37,8 @@ Texture2D<float>  g_SceneDepth    : register(t3, space2);
 // Denoiser history confidence per signal; declared only while the confidence view is up.
 Texture2D<float>  g_DiffConfidence : register(t4, space2);
 Texture2D<float>  g_SpecConfidence : register(t5, space2);
+// Filtered direct light gradient per probe block; declared only in the gradient view.
+Texture2D<float4> g_LightGradient : register(t6, space2);
 SamplerState      g_LinearSampler : register(s0, space2);
 
 cbuffer TonemapParams : register(b0, space2)
@@ -106,6 +110,25 @@ float4 PSMain(VSOutput input) : SV_Target0
         // OETF keeps a small drop visible instead of reading as near-black.
         const float2 distrusted = 1.0 - float2(g_DiffConfidence.Load(px), g_SpecConfidence.Load(px));
         return float4(OETF(float3(saturate(distrusted), 0.0)), 1.0);
+    }
+
+    [branch]
+    if (g_Scope.showGradient != 0)
+    {
+        // Each lobe's own relative change, and how much of the probe is specular: blue is the
+        // diffuse change, red the specular one, green tells whether that lobe is degenerate.
+        // All three are ratios, so the view needs no exposure.
+        const uint blockSize = max(g_Scope.gradientBlockSize, 1u);
+        uint gradientWidth;
+        uint gradientHeight;
+        g_LightGradient.GetDimensions(gradientWidth, gradientHeight);
+        const int2 localPixel = int2(input.position.xy - view.viewRectMin.xy);
+        const int2 probe = clamp(localPixel / int(blockSize), int2(0, 0),
+            int2(gradientWidth, gradientHeight) - 1);
+        const float4 gradient = max(g_LightGradient.Load(int3(probe, 0)), 0.0);
+        const float total = max(gradient.z + gradient.w, 1e-6);
+        const float2 relative = gradient.xy / max(gradient.zw, 1e-6);
+        return float4(OETF(saturate(float3(relative.y, gradient.w / total, relative.x))), 1.0);
     }
 
     float3 hdr = g_SceneColor.Load(px).rgb * g_SceneWeight;
