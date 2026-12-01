@@ -107,7 +107,7 @@ RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对�
 - **不依赖 TAA**：探针 pass 自己声明 `ReadPreviousImage("SceneDepth")`，图按名字共享上一帧拷贝并提供独立的 `BindValid`，关闭 TAA 时同样工作。
 - **成本量级**：4K 下 2.07M 次复测 = 每次 1 条阴影射线，约为直射光 pass 现有射线数（每像素灯采样 + GGX 共 2 条）的 12.5%；梯度缓冲按半分辨率 `RG32F` 存放 diffuse/specular 梯度，约 17 MiB。
 - **调试通道**：编辑器 View 下拉新增 `Confidence`（`ViewportRenderMode::Confidence`）。红为 diffuse 置信度下降，绿为 specular 下降，黑为两者都可信；按 OETF 编码，小幅下降也看得见。没有 denoiser 的帧退回 Lit，因为置信度只作为 denoiser 输入存在。抓帧看不到变化，所以这个通道只能实时观察。
-- 置信度已拆成 diffuse / specular 两张全分辨率 `R8_UNORM`（`NRDHistoryConfidenceDiffuse` / `NRDHistoryConfidenceSpecular`），RELAX 的两个输入分别映射。`NRDInput.hlsl` 目前仍写 `1.0`，所以在梯度 pass 接入前该通道是纯黑——黑色即"绑定和分辨率正确"。
+- 置信度按信号拆成两张全分辨率 `R8_UNORM`，再按 RELAX 的采样坐标分一套：`NRDHistoryConfidence*` 是当前帧坐标，给空间趟和视口通道；`NRDPreviousConfidence*` 是 distrust 散射到 `prevUVSMB` 之后的结果，只给时域累积。`NRDSystem` 按 `RelaxStage` 选纹理。
 
 第 3 步验收检查现有直射光输出是否一致，并在 GPU capture 中核对光源槽号、采样坐标、零贡献样本和配对位置。TAA 迁移前后对比实际历史 UV、几何接受结果和 `edgeStrength`。覆盖首帧、关闭 TAA、尺寸变化、静态场景、物体轮廓及相机和物体运动。
 
@@ -121,21 +121,64 @@ RTXDI 的选样基准是先完成着色，再在每块内比较两帧已配对�
 
 发光网格换几何范围或发光纹理会换槽，旧槽目前与删灯一样写成 `Invalid`。落实第 2 步的复测约定时，需要区分资源替换和真关灯，并验证旧几何与纹理的可读性。 [发光网格换槽](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L350-L375) · [旧槽更新](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L467-L478)
 
-### 实现进展（2026-11-30）
+### 实现进展（2026-12-01）
 
-- 梯度 pass 已落地：`LightHistoryGradientPass` 在直射光之后、NRD 之前，按 2×2 块出半分辨率 `RGBA32F`，`xy` 为 diffuse / specular 的贡献差，`zw` 取两帧中较亮的一侧，作为后续归一化的分母。零参考亮度表示该块没有观测，滤波按中性置信度处理。探针密度和 RTXDI 的 3×3 stratum 不同，按当前决定先用 2×2。 [梯度 pass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp) · [梯度着色器](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl)
-- 每块扫描自己的全部记录（当前帧与上一帧各一条配对），按亮度选较强的一条，再在另一帧用那份 `LightData` 重建同一定位并求值。贡献定义与缓存一致：不含光源选择 PMF 与 MIS 权重，面积光保留距离和灯面朝向的换算。目标帧缺该槽或该类型时按零贡献处理，因此开灯、关灯、移动灯和改强度都能形成梯度；此时梯度与分母都等于缓存亮度，与参考实现在光源索引映射失败时的取值一致。
-- 第一版只做解析灯：发光网格样本直接跳过（需要几何与发光纹理快照），因此这些块没有观测。着色属性两侧都用本帧，接收点也用本帧世界位置，运动表面上相当于每帧位移量级的近似。
-- 尚未做：首版**不带射线**，可见性沿用来源帧，所以"移动遮挡物"这组还测不出来。补这一项需要上一帧 TLAS（第 1 步已构建）并沿两个方向各做一次跨帧阴影射线，同时把几何法线和阴影起点偏移接入。
-- 待接：空间滤波 + 映射到 `[0,1]` 的全分辨率 pass，然后替换 `NRDInput.hlsl` 的 `1.0`。探针块尺寸目前是 pass 内的常量，随滤波 pass 一起进 `DenoisingSettings`。
+- `LightHistoryGradientPass` 在直射光之后、NRD 之前，按 2×2 块出半分辨率 `RGBA32F`：`xy` 为 diffuse / specular 的贡献差，`zw` 为对应的较亮参考值，零参考表示该块没有观测。探针密度是 2×2，和 RTXDI 的 3×3 stratum 不同，按当前决定先保持。 [梯度 pass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp) · [梯度着色器](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl)
+- **单方向 + 每块一条射线**：只把当前帧的样本重测到上一帧。可见性是二元的，目标贡献只能是 0 或未遮挡值，所以先用 `max(|cached|, |cached − unoccluded|)` 这个可达上界在块内挑候选，最后只发一条指向上一帧 TLAS 的射线，再按信号分别取块内最大差值与较亮参考。
+- **移除光源不需要射线**：上一帧样本的槽在当前帧无效或强度为零、且深度仍一致时，本帧贡献已知为零，直接记满额差值。这条补上了"灯被删掉"而当前帧没有样本的情况。
+- **接收点重建**：`ViewData` 增加 `prevInvViewProj`（736 字节）。当前世界位置用上一帧矩阵反投影后，若与运动矢量的量化预测一致就直接用当前点（静止接收面在相机运动时避免自交），否则按上一帧深度反投影。几何法线和阴影起点偏移也接入了射线。
+- 只做解析灯：发光网格样本整块跳过（需要几何与发光纹理快照，依赖第 2 步的复测约定）。着色属性两侧都用当前 G-buffer，光源几何和 TLAS 用目标帧，所以参考实现里"两侧都用来源帧材质"那一点还没有。
+
+### 与 RTXDI 的差异（梯度侧）
+
+| 编号 | RTXDI | 当前 | 状态 |
+| --- | --- | --- | --- |
+| G1 选区 | 块内按 `max(两瓣亮度)` 选**一个**探针，平局倾向上一帧 | 按可达梯度上界挑候选，再 per-lobe 累积最大差值 | 待对齐 |
+| G2 方向 | 来源帧可以是当前或上一帧，目标帧用对应的灯光与 TLAS，仍是每块一条射线 | 固定当前帧为来源，只用上一帧 TLAS | 待对齐 |
+| G3 着色表面 | `usePrevSample` 时取**上一帧** G-buffer surface，`worldPos += worldMotion` | 两侧都用当前 G-buffer | 待对齐，需上一帧 G-buffer（4K 约 95 MiB） |
+| G4 类型变化 | 光源索引映射成功即重测，点光换聚光也能测到 | `previousLight.type != currentLight.type` 时直接跳过 | 待修 |
+| G5 发光网格 | 多态光源覆盖 | 跳过 | 随第 2 步一起做 |
+
+对齐 G1、G2 之后，现在的上界筛选和 `IncludeRemovedLight` 都可以删掉：块内亮度全为零说明两侧都不可见，确实没有变化可报；灯被移除时上一帧那侧亮度更高，会被选为来源分支自然覆盖。射线数仍是每块一条。
 
 ## 5. 置信度滤波和 RELAX 输入
 
 对梯度和参考亮度分别做空间滤波，再将相对变化映射到 `[0, 1]`。生成独立的 diffuse 和 specular 置信度，替换 RELAX 当前的共享常量输入。RELAX 的时域累积按上一帧的 UV 取置信度，输出坐标应符合这个约定。首帧、视图切换、尺寸变化或历史资源缺失时，沿用 RELAX 的重启或中性置信度路径。 [RTXDI 置信度转换](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Confidence.md#converting-the-gradients-into-confidence) · [NRD 输入契约](https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/Include/NRDDescs.h#L46-L55)
 
+### 实现进展（2026-12-01）
+
+三段：`NRDInputPass`（pack）→ `NRDConfidenceScatter` → `NRDConfidenceResolve`。 [输入打包](../Engine/Asset/Shaders/Lighting/NRDInput.hlsl) · [散射](../Engine/Asset/Shaders/Lighting/NRDConfidenceScatter.hlsl) · [解析](../Engine/Asset/Shaders/Lighting/NRDConfidenceResolve.hlsl)
+
+- **pack**：在探针分辨率做 3×3 三角核加权（不除权重和，最后取比值时会抵消），`saturate(Δ / max(ref, 1e-6))` 再 `pow(·, 4)`；天空、视口外和非 `DefaultLit` 直接给中性 1。同时清零打包缓冲。
+- **scatter**：把 distrust 量化到两个 8 位通道，用原子最大散射到 RELAX 双线性会读到的 4 个 texel。坐标严格按 `prevUVSMB = pixelUv + mv`（`RELAX_TemporalAccumulation.cs.hlsl`），所以 RELAX 在时域累积里读到的是**当前像素**的置信度，而不是"上一帧那个位置的表面"的置信度。多对一时取最强 distrust，偏保守。
+- **resolve**：解包成两张 R8，只给时域累积阶段；空间趟和视口通道仍读 pack 出来的当前帧置信度。所以 `Confidence` 通道显示的不是时域累积实际读到的那张，验收时要区分。
+- 这一套解决了 NRD 源码里 `TODO: confidence is for previous frame` 那个坐标错位，不需要照抄 RTXDI 的当代帧坐标输入。
+
+### 与 RTXDI 的差异（置信度侧）
+
+| 编号 | RTXDI | 当前 | 状态 |
+| --- | --- | --- | --- |
+| C1 空间滤波 | 4 趟 à-trous，`step = 1<<passIndex`（1/2/4/8），3×3 三角核，除以权重和，两张梯度缓冲 ping-pong | 单趟 3×3 探针邻域 | 待对齐 |
+| C2 映射 | `reference += darknessBias`、先 `max(g, 0)`、从探针分辨率**双线性升采样**、`pow(·, sensitivity)` | 无 `darknessBias`，按 `localPixel / blockSize` 点取，`sensitivity` 写死 `4.0` | 待对齐 |
+| C3 时域滤波 | 读上一帧置信度（按运动矢量重投影），在 `pow(x, 0.25)` 空间 `lerp(prev, cur, blendFactor)` | 无，每帧重算 | 待对齐 |
+| C4 参数 | `darknessBias` / `sensitivity` / `blendFactor` 独立可调 | 常量 | 待对齐 |
+| D1 坐标 | 直接交当前帧坐标，靠 NRD 自己在 prevUV 采样 | 散射到 prevUV | 不对齐，当前做法更正确 |
+| D2 存储 | `GRAD_STORAGE_SCALE` + clamp、亮度 FP16 往返 | RGBA32F 存原始值 | 不对齐，那是他们 FP16 存储的补偿 |
+
+C3 不只是平滑：灯开关这类单帧事件只产生一帧梯度，立即重置会因为 ReSTIR 那一帧的偏差出现 "black dip"，参考实现用极短历史的时域滤波把失效摊到几帧。
+
+### 对齐顺序
+
+这轮不会一次做完，按下面分批，每批都能单独验收：
+
+1. **G1、G2、C2、C4**：纯算法结构和参数，无显存变化。做完后梯度的形态和映射与参考一致，可以直接对比。
+2. **C1、C3**：à-trous 加时域滤波，需要多一张梯度缓冲和两张持久 R8；这一步之后 `Confidence` 通道才和参考可比。
+3. **G3**：单独决策，只影响假阳性（材质/法线在两帧间的变化、亚像素 jitter）。4K 约 95 MiB，要不要付由第 2 批之后在"静止相机 + 细节表面"上的误触发率决定。
+4. **G4、G5**：类型变化和发光网格，随第 2 步的发光网格复测约定一起做。
+
 ## 实施时确定的细节
 
-滤波参数在接入时结合 GPU capture 和静态场景的误触发结果确定。
+滤波参数在接入时结合 GPU capture 和静态场景的误触发结果确定，也就是 C4 的 `darknessBias` / `sensitivity` / `blendFactor`。
 
 ## 验收
 
