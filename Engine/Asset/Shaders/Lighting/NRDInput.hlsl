@@ -87,9 +87,10 @@ float2 FilterLightConfidence(uint2 pixel)
     if (g_Scope.previousConfidenceValid != 0 && kConfidenceBlend < 1.0
         && all(isfinite(motion)) && !all(motion == kDirectLightingInvalidMotion))
     {
-        const int2 previousPixel = int2(float2(pixel) + 0.5 + motion * float2(g_Scope.inputSize));
-        if (all(previousPixel >= 0) && all(previousPixel < int2(g_Scope.inputSize)))
+        const float2 previousPosition = float2(localPixel) + 0.5 + motion * view.viewSizeAndInvSize.xy;
+        if (all(previousPosition >= 0.0) && all(previousPosition < float2(viewEnd - viewMin)))
         {
+            const int2 previousPixel = viewMin + int2(previousPosition);
             const float2 previous = float2(
                 g_PreviousDiffConfidence.Load(int3(previousPixel, 0)),
                 g_PreviousSpecConfidence.Load(int3(previousPixel, 0)));

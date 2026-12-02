@@ -2,6 +2,7 @@
 
 #include <Binding/Scene/SceneBinding.h>
 #include <Binding/View/ViewBinding.h>
+#include <EASTL/array.h>
 #include <Feature/SceneTextures/SceneTextures.h>
 #include <Log/ILogSystem.h>
 #include <Pass/ComputePass.h>
@@ -17,6 +18,70 @@ namespace Spark::Render
     {
         //! Fraction of the previous far viewZ, the same convention as TAA's depth bias.
         constexpr float kDepthRejectionBias = 0.001f;
+
+        uint32_t ProbeCount(uint32_t pixelCount)
+        {
+            constexpr uint32_t blockSize = LightHistoryConfidence::kProbeBlockSize;
+            return (pixelCount + blockSize - 1) / blockSize;
+        }
+
+        bool TryGetGradientView(RHI::RHIContext& rhiContext, uint32_t& viewIndex)
+        {
+            const auto view = rhiContext.GetView<MainViewTag, ViewIndex>(
+                Exclude<DeadTag, ViewInactiveTag>).front();
+            return view != RHI::NullHandle && TryGetViewIndex(rhiContext, view, viewIndex);
+        }
+
+        void SetUpGradientFilter(PassContext& ctx, Resource::AssetManager& assets)
+        {
+            auto shader = assets.LoadAsset<Resource::ShaderAsset>(Resource::AssetId::Of<Resource::ShaderAsset>(
+                "engine://Shaders/Lighting/LightHistoryGradientFilter.hlsl"));
+            if (!shader)
+            {
+                LOG_ERROR("[LightHistoryGradientFilterPass] Failed to load shader LightHistoryGradientFilter.hlsl.");
+                return;
+            }
+
+            SPARK_COMPUTE_PASS(ctx, "LightHistoryGradientFilterPass")
+                .Queue(RHI::HardwareQueueClass::Graphics)
+                .ComputeShader(shader)
+                .Build([](ComputePassScopes& pass)
+                {
+                    const auto size = pass.GetRenderSize();
+                    uint32_t viewIndex = 0;
+                    if (size.x <= 0 || size.y <= 0 || !TryGetGradientView(*RHI::RHIExecuteContext::Current(), viewIndex))
+                    {
+                        return;
+                    }
+
+                    const uint32_t width = ProbeCount(static_cast<uint32_t>(size.x));
+                    const uint32_t height = ProbeCount(static_cast<uint32_t>(size.y));
+                    const auto& gradient = LightHistoryConfidence::Gradient;
+                    const RHI::AttachmentId scratch("LightHistoryGradientScratch");
+                    auto desc = RHI::ImageDescriptor::Create2D(RHI::ImageBindFlags::ShaderReadWrite,
+                        width, height, LightHistoryConfidence::kGradientFormat);
+                    desc.m_sharedQueueMask = RHI::HardwareQueueClassMask::Graphics;
+                    pass.CreateImage(scratch, desc);
+
+                    // Two rounds at strides 1 and 2 give a radius of three probes and leave
+                    // the final result in the gradient read by NRD and the debug view.
+                    for (uint32_t stepShift = 0; stepShift < 2; ++stepShift)
+                    {
+                        const bool first = stepShift == 0;
+                        auto scope = pass.Scope();
+                        scope.ReadBuffer(RHI::AttachmentId("Views"));
+                        scope.ReadImage(first ? gradient : scratch).Bind(RHI::InputName("g_Input"));
+                        scope.WriteImage(first ? scratch : gradient).Bind(RHI::InputName("g_Output"));
+                        scope.Constant(RHI::InputName("size"), eastl::array<uint32_t, 2>{ width, height });
+                        scope.Constant(RHI::InputName("viewIndex"), viewIndex);
+                        scope.Constant(RHI::InputName("probeBlockSize"), LightHistoryConfidence::kProbeBlockSize);
+                        scope.Constant(RHI::InputName("stepShift"), stepShift);
+                        scope.Dispatch(width, height);
+                        scope.Close();
+                    }
+                })
+                .Finalize();
+        }
     }
 
     void LightHistoryGradientPass::SetUp(PassContext& ctx)
@@ -39,21 +104,15 @@ namespace Spark::Render
                 }
 
                 auto& rhiContext = *RHI::RHIExecuteContext::Current();
-                const RHI::RHIHandle view = rhiContext.GetView<MainViewTag, ViewIndex>(
-                    Exclude<DeadTag, ViewInactiveTag>).front();
                 uint32_t viewIndex = 0;
-                if (view == RHI::NullHandle || !TryGetViewIndex(rhiContext, view, viewIndex))
+                if (!TryGetGradientView(rhiContext, viewIndex))
                 {
                     return;
                 }
 
                 const uint32_t block = LightHistoryConfidence::kProbeBlockSize;
-                const auto probeCount = [block](int size)
-                {
-                    return (static_cast<uint32_t>(size) + block - 1) / block;
-                };
-                const uint32_t width = probeCount(size.x);
-                const uint32_t height = probeCount(size.y);
+                const uint32_t width = ProbeCount(static_cast<uint32_t>(size.x));
+                const uint32_t height = ProbeCount(static_cast<uint32_t>(size.y));
                 auto gradient = RHI::ImageDescriptor::Create2D(RHI::ImageBindFlags::ShaderReadWrite,
                     width, height, LightHistoryConfidence::kGradientFormat);
                 gradient.m_sharedQueueMask = RHI::HardwareQueueClassMask::Graphics;
@@ -132,5 +191,7 @@ namespace Spark::Render
                 scope.Close();
             })
             .Finalize();
+
+        SetUpGradientFilter(ctx, *assets);
     }
 }
