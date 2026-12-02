@@ -28,7 +28,6 @@ RWTexture2D<float4> g_NormalRoughness : register(u2, space2);
 RWTexture2D<float4> g_Motion : register(u3, space2);
 RWTexture2D<float> g_DiffConfidence : register(u4, space2);
 RWTexture2D<float> g_SpecConfidence : register(u5, space2);
-RWTexture2D<uint> g_PackedPreviousConfidence : register(u6, space2);
 
 // RTXDI's ConfidencePass parameters. The darkness bias also keeps the division safe for a
 // probe with no observation, and the blend spreads an invalidation over a few frames so a
@@ -37,6 +36,7 @@ static const float kDarknessBias = 0.01;
 static const float kConfidenceSensitivity = 4.0;
 static const float kConfidenceBlend = 0.5;
 static const float kTemporalPower = 0.25;
+static const float kConfidenceLevels = 255.0; // R8_UNORM feedback
 
 // A lobe whose reference is a small part of the probe's contribution cannot judge its own
 // change: that reads as a small number over a small number and reports a full relative change
@@ -90,11 +90,25 @@ float2 FilterLightConfidence(uint2 pixel)
         const int2 previousPixel = int2(float2(pixel) + 0.5 + motion * float2(g_Scope.inputSize));
         if (all(previousPixel >= 0) && all(previousPixel < int2(g_Scope.inputSize)))
         {
-            const float2 previous = pow(float2(
+            const float2 previous = float2(
                 g_PreviousDiffConfidence.Load(int3(previousPixel, 0)),
-                g_PreviousSpecConfidence.Load(int3(previousPixel, 0))), kTemporalPower);
-            const float2 blended = lerp(previous, pow(confidence, kTemporalPower), kConfidenceBlend);
-            confidence = pow(saturate(blended), 1.0 / kTemporalPower);
+                g_PreviousSpecConfidence.Load(int3(previousPixel, 0)));
+            const float2 blended = lerp(pow(previous, kTemporalPower),
+                pow(confidence, kTemporalPower), kConfidenceBlend);
+            const float2 previousCode = round(previous * kConfidenceLevels);
+            const float2 currentCode = round(confidence * kConfidenceLevels);
+            float2 blendedCode = round(pow(saturate(blended), 1.0 / kTemporalPower) * kConfidenceLevels);
+
+            // Advance one level when storing the blend would otherwise repeat the old code.
+            if (blendedCode.x == previousCode.x)
+            {
+                blendedCode.x += sign(currentCode.x - previousCode.x);
+            }
+            if (blendedCode.y == previousCode.y)
+            {
+                blendedCode.y += sign(currentCode.y - previousCode.y);
+            }
+            confidence = blendedCode / kConfidenceLevels;
         }
     }
     return confidence;
@@ -112,8 +126,6 @@ void CSMain(uint3 dispatchThread : SV_DispatchThreadID)
     const float2 confidence = FilterLightConfidence(pixel);
     g_DiffConfidence[pixel] = confidence.x;
     g_SpecConfidence[pixel] = confidence.y;
-    // Zero encodes full confidence until a current pixel is reprojected here.
-    g_PackedPreviousConfidence[pixel] = 0u;
 
     const float4 diffuse = g_RawDiffuse[pixel];
     const float4 specular = g_RawSpecular[pixel];

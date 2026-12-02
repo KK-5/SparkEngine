@@ -472,8 +472,7 @@ namespace Spark::Render
                 pass.CreateImage(m_specularOutput.m_name, m_specularOutput.m_descriptor);
             }
 
-            const RHI::AttachmentId* FindAttachment(const nrd::ResourceDesc& resource,
-                RelaxStage stage = RelaxStage::Count) const
+            const RHI::AttachmentId* FindAttachment(const nrd::ResourceDesc& resource) const
             {
                 switch (resource.type)
                 {
@@ -484,13 +483,9 @@ namespace Spark::Render
                 case nrd::ResourceType::IN_VIEWZ: return &SceneTextures::DirectLighting::ViewZName();
                 case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: return &NRDInputs::Diffuse;
                 case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: return &NRDInputs::Specular;
-                // Temporal accumulation samples prevUVSMB; the spatial passes sample pixelUv.
-                case nrd::ResourceType::IN_DIFF_CONFIDENCE:
-                    return stage == RelaxStage::TemporalAccumulation ? &NRDInputs::PreviousConfidenceDiffuse
-                        : &NRDInputs::HistoryConfidenceDiffuse;
-                case nrd::ResourceType::IN_SPEC_CONFIDENCE:
-                    return stage == RelaxStage::TemporalAccumulation ? &NRDInputs::PreviousConfidenceSpecular
-                        : &NRDInputs::HistoryConfidenceSpecular;
+                // The RTXDI baseline supplies current-frame confidence to both stages.
+                case nrd::ResourceType::IN_DIFF_CONFIDENCE: return &NRDInputs::HistoryConfidenceDiffuse;
+                case nrd::ResourceType::IN_SPEC_CONFIDENCE: return &NRDInputs::HistoryConfidenceSpecular;
                 case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return &m_diffuseOutput.m_name;
                 case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return &m_specularOutput.m_name;
                 default: return nullptr;
@@ -512,7 +507,7 @@ namespace Spark::Render
 
         RHI::Factory& m_factory;
         UniquePtr<nrd::Instance, DestroyInstance> m_instance;
-        NRDInputPass::Shaders m_inputShaders;
+        Ptr<Resource::ShaderAsset> m_inputShader;
         RHI::Format m_normalRoughnessFormat = RHI::Format::Unknown;
         Ptr<RHI::PipelineLayoutDescriptor> m_layout;
         Ptr<RHI::PipelineLayoutDescriptor> m_clearLayout;
@@ -583,7 +578,7 @@ namespace Spark::Render
             for (uint32_t i = 0; i < dispatch.resourcesNum; ++i)
             {
                 const auto& resource = dispatch.resources[i];
-                const auto& attachment = *m_textures->FindAttachment(resource, stage);
+                const auto& attachment = *m_textures->FindAttachment(resource);
                 if (resource.descriptorType == nrd::DescriptorType::TEXTURE)
                 {
                     const ShaderInputBinding binding{ desc.resourcesSpaceIndex, kTextures, srvIndex++ };
@@ -634,9 +629,8 @@ namespace Spark::Render
             LOG_ERROR("[NRDSystem] Unsupported normal encoding ({}).", static_cast<unsigned>(library.normalEncoding));
             return;
         }
-        state->m_inputShaders = NRDInputPass::LoadShaders();
-        if (!state->m_inputShaders.m_pack || !state->m_inputShaders.m_scatterConfidence
-            || !state->m_inputShaders.m_resolveConfidence)
+        state->m_inputShader = NRDInputPass::LoadShader();
+        if (!state->m_inputShader)
         {
             return;
         }
@@ -749,7 +743,7 @@ namespace Spark::Render
             .Build([this](ComputePassScopes& pass) { m_state->BuildClear(ClearType::Uint, pass); })
             .Finalize();
 
-        NRDInputPass::SetUp(passes, m_state->m_inputShaders, m_state->m_normalRoughnessFormat);
+        NRDInputPass::SetUp(passes, m_state->m_inputShader, m_state->m_normalRoughnessFormat);
 
         const auto registerStage = [this](auto builder, RelaxStage stage)
         {
