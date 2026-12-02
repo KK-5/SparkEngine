@@ -108,8 +108,7 @@ namespace Spark::Render
                     const eastl::string input(eastl::string::CtorSprintf(), "g_%s", texture);
                     scope.ReadImage(RHI::AttachmentId(texture)).Bind(RHI::InputName(input.c_str()));
                 }
-                // The material the cached luminance was shaded with. The geometric normal and
-                // the shadow origin offset are not kept: this frame's approximate them.
+                // The material and the geometric surface the cached luminance was shaded with.
                 scope.ReadPreviousImage(RHI::AttachmentId("GBufferNormal"))
                     .Bind(RHI::InputName("g_PreviousGBufferNormal"))
                     .BindValid(RHI::InputName("previousMaterialValid"));
@@ -117,6 +116,12 @@ namespace Spark::Render
                     .Bind(RHI::InputName("g_PreviousGBufferSurface"));
                 scope.ReadPreviousImage(RHI::AttachmentId("GBufferBaseColor"))
                     .Bind(RHI::InputName("g_PreviousGBufferBaseColor"));
+                // Written by the same GBuffer pass, so they share the validity of the three above;
+                // the shader reads none of them when the previous frame left no history.
+                scope.ReadPreviousImage(RHI::AttachmentId("GBufferGeometricNormal"))
+                    .Bind(RHI::InputName("g_PreviousGBufferGeometricNormal"));
+                scope.ReadPreviousImage(RHI::AttachmentId("GBufferShadowOriginOffset"))
+                    .Bind(RHI::InputName("g_PreviousGBufferShadowOriginOffset"));
                 scope.WriteImage(LightHistoryConfidence::Gradient).Bind(RHI::InputName("g_Gradient"));
                 scope.Constant(RHI::InputName("viewIndex"), viewIndex);
                 scope.Constant(RHI::InputName("probeBlockSize"), block);

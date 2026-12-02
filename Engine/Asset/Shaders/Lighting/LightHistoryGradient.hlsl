@@ -40,6 +40,8 @@ Texture2D<float4>            g_PreviousGBufferNormal      : register(t13, space2
 Texture2D<float4>            g_PreviousGBufferSurface     : register(t14, space2);
 Texture2D<float4>            g_PreviousGBufferBaseColor   : register(t15, space2);
 RaytracingAccelerationStructure g_CurrentScene           : register(t16, space2);
+Texture2D<float4>            g_PreviousGBufferGeometricNormal    : register(t17, space2);
+Texture2D<float4>            g_PreviousGBufferShadowOriginOffset : register(t18, space2);
 
 // xy: contribution delta, zw: corresponding brighter reference per signal.
 RWTexture2D<float4> g_Gradient : register(u0, space2);
@@ -98,10 +100,16 @@ float3 PreviousReceiverPosition(ViewData view, TemporalSurface surface, float2 p
         }
     }
 
+    // That depth came from the FP16 motion vector, so it can be off by the quantization error.
+    // Bias towards the camera: a point slightly in front of the surface only shifts where the
+    // shadow ray starts, one behind it starts inside the geometry and the ray hits the surface
+    // itself. The bias is far below the depth envelope, so the probe is still kept.
+    const float safeViewZ = max(previousViewZ - VelocityDepthQuantizationError(surface.Velocity.z),
+        previousViewZ * 0.5);
     const float4 params = view.prevInvDeviceZToViewZ;
     const float deviceZ = params.z > 0.5
-        ? params.x + params.y / previousViewZ
-        : params.x * previousViewZ + params.y;
+        ? params.x + params.y / safeViewZ
+        : params.x * safeViewZ + params.y;
     return PreviousViewUVToWorld(view, previousViewUV, deviceZ);
 }
 
@@ -163,12 +171,25 @@ void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
     location.PrimitiveIndex = 0u;
     location.Coordinates = record.xy;
 
-    // Geometric normal and shadow origin offset are not persisted: this frame's approximate them.
+    // Geometric surface of the frame that shaded the sample: the geometric normal bounds the
+    // light's half space and the shadow origin offset displaces the ray start, so both belong
+    // to the frame whose luminance is being compared against.
+    float4 geometricNormalSample;
+    float4 shadowOriginSample;
+    if (probe.FromPrevious)
+    {
+        geometricNormalSample = g_PreviousGBufferGeometricNormal.Load(int3(probe.PreviousPixel, 0));
+        shadowOriginSample = g_PreviousGBufferShadowOriginOffset.Load(int3(probe.PreviousPixel, 0));
+    }
+    else
+    {
+        geometricNormalSample = g_GBufferGeometricNormal.Load(int3(probe.Receiver.Pixel, 0));
+        shadowOriginSample = g_GBufferShadowOriginOffset.Load(int3(probe.Receiver.Pixel, 0));
+    }
     GeometrySurface surface = (GeometrySurface)0;
     surface.WorldPosition = targetWorldPosition;
-    surface.WorldGeometricNormal = normalize(DecodeNormal(
-        g_GBufferGeometricNormal.Load(int3(probe.Receiver.Pixel, 0)).xyz));
-    const float3 shadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(probe.Receiver.Pixel, 0)).xyz;
+    surface.WorldGeometricNormal = normalize(DecodeNormal(geometricNormalSample.xyz));
+    const float3 shadowOriginOffset = shadowOriginSample.xyz;
 
     LightSamplingContext context;
     context.WorldPosition = targetWorldPosition;
