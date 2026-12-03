@@ -1,0 +1,226 @@
+# ReSTIR DI 前置知识：重采样重要性采样（RIS）
+
+RIS（Resampled Importance Sampling）先评估一组便宜的候选，再按权重抽出一个样本做完整评估。用在直接光照里，就是先估计几个灯光样本对当前着色点的重要性，再给选中的样本打一条阴影射线。最后用整组候选的权重校正这次光照估计。
+
+以下讨论一个着色点、一组从同一分布独立生成的候选、一个最终样本。对应 ReSTIR 原论文 §2.1 的基本 RIS，以及 §3.1 在同一着色点上的流式 RIS。 [ReSTIR 原论文 §2.1–3.1](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=3)
+
+## 1. 普通重要性采样
+
+设 $x$ 是一个灯光样本。以面光源为例，它包含灯的身份和灯面上的采样点。$f(x)$ 是该样本对当前着色点的完整贡献，包含发光、材质响应、几何项和可见性。直接光照是这些贡献在采样域 $\Omega$ 上的积分。
+
+$$
+L = \int_\Omega f(x)\,\mathrm d\mu(x)
+$$
+
+普通重要性采样从容易抽样的源分布 $p$ 抽出 $X$，用 $f(X)/p(X)$ 估计 $L$。除以 $p(X)$ 是为了补偿抽样频率。拿离散选灯来说，一盏灯只有 $1/10$ 的概率被选中，选中时就让它贡献十倍。只要采样覆盖所有有贡献的样本，多次估计的平均值就会收敛到正确的光照。
+
+按灯的功率抽样很方便，但灯的功率无法反映每个着色点的材质、距离和入射方向。比如一盏很亮的灯刚好偏离当前像素的镜面高光，实际贡献仍然很小。RIS 在源分布给出的候选里再抽一次，这时可以把当前着色点的信息用进来。 [ReSTIR 原论文 §2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=3)
+
+## 2. 候选生成、重采样和最终权重
+
+| 符号 | 含义 |
+| --- | --- |
+| $p(x)$ | 源分布。生成候选时的概率密度，离散选灯时是概率质量。 |
+| $\hat p(x)$ | 目标函数。给候选打分的非负标量，例如未遮挡 RGB 贡献的亮度。只需能求值，无需归一化。 |
+| $f(x)$ | 完整贡献。可以是 RGB，包含阴影射线确定的可见性。 |
+
+$p$ 和 $f$ 要以同一采样域和测度为准。例如，对面光源按面积积分时，源密度包含选中该灯的概率和给定该灯时的面上采样密度。
+
+1. **生成候选。** 从 $p$ 独立抽 $M$ 次，得到 $x_1,\dots,x_M$。
+2. **按权重重抽。** 每个候选的重采样权重是 $w_i=\hat p(x_i)/p(x_i)$，权重和是 $S=\sum_i w_i$。给定本组候选，以 $w_i/S$ 的概率抽中第 $i$ 个槽位，记抽中的样本为 $Y$。同一盏灯可以出现在多个槽位里。
+3. **评估选中的样本。** 打阴影射线得到 $f(Y)$，再乘最终贡献权重 $W$。
+
+$$
+\widehat L_{\mathrm{RIS}}=f(Y)\,W,
+\qquad
+W=\frac{S}{M\,\hat p(Y)}
+$$
+
+候选权重里的 $1/p(x_i)$ 补偿候选的出现频率。目标评分相同的两个候选中，更容易被源分布抽到的那个，每次出现时的权重更小。$w_i$ 是单个候选的重采样权重，$w_i/S$ 是给定候选组时选中它的概率，$W$ 则是最终光照的乘数。候选数量有限时，$Y$ 的分布通常只是归一化目标分布的近似，$W$ 用本组的权重和完成校正。 [ReSTIR 原论文式 (5)–(6)](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=3)
+
+## 3. 两盏灯的手算例子
+
+简化为两盏离散光源，每次生成候选时，抽到 A、B 的概率各为 $1/2$。目标评分使用未遮挡贡献。A 被遮挡，B 可见，所以真实光照是 $0+9=9$。
+
+| 灯 | 源概率 $p$ | 未遮挡贡献 $\hat p$ | 实际贡献 $f$ | 候选权重 $w=\hat p/p$ |
+| --- | ---: | ---: | ---: | ---: |
+| A | $1/2$ | $1$ | $0$ | $2$ |
+| B | $1/2$ | $9$ | $9$ | $18$ |
+
+假设生成的两个候选恰好一个是 A、一个是 B。此时 $M=2$，$S=2+18=20$。
+
+- 抽中 A 的概率是 $2/20=10\%$。阴影射线判断 A 被遮挡，本次估计值是 $0$。
+- 抽中 B 的概率是 $18/20=90\%$。B 可见，本次估计值是 $9\times 20/(2\times 9)=10$。
+
+固定这组候选，反复重抽时的平均值是 $0.1\times0+0.9\times10=9$。如果两个候选都是 B，两个槽位各占 $50\%$，选中的灯一定是 B，此时 $S=36$，估计值是 $18$。如果两个候选都是 A，估计值就是 $0$。这三类候选组出现的概率分别是 $1/2$、$1/4$ 和 $1/4$，对候选组也取平均，结果仍然是 $9$。
+
+## 4. 为什么这个估计是无偏的
+
+先固定候选组，只对最后一次重采样取平均。对于每个权重为正的候选，用它的抽中概率乘以抽中后的输出，再相加。
+
+$$
+\begin{aligned}
+\mathbb E[\widehat L_{\mathrm{RIS}}\mid x_1,\ldots,x_M]
+&=\sum_{i:\,w_i>0}
+\frac{\hat p(x_i)}{p(x_i)\,S}
+\frac{f(x_i)\,S}{M\,\hat p(x_i)} \\
+&=\frac1M\sum_{i=1}^{M}\frac{f(x_i)}{p(x_i)}.
+\end{aligned}
+$$
+
+式中的 $S$ 和 $\hat p(x_i)$ 都约掉了。右边是对同一组的每个候选都做完整评估得到的普通重要性采样平均值。RIS 只做一次完整评估，就保住了这组结果的条件期望。再对候选生成过程求期望，得到 $\mathbb E[\widehat L_{\mathrm{RIS}}]=L$。
+
+推导要求 $M\ge 1$，且凡是 $f(x)\ne 0$ 的地方，$p(x)$ 和 $\hat p(x)$ 都为正。满足这个覆盖条件时，零权重候选的真实贡献也为零，所以可以把它们补进最后一个求和。如果整组权重都是零，本组直接输出零。$M$ 仍然计入本组所有从 $p$ 生成的候选。
+
+- 当 $M=1$ 且候选权重为正时，唯一的候选直接入选，$\hat p$ 约掉，估计量退化为 $f(Y)/p(Y)$。
+- 把所有 $\hat p(x)$ 同时乘以一个正的常数，$w_i/S$ 和 $W$ 都保持不变，所以目标函数无需归一化。
+
+[Talbot 等人的 RIS 论文 §4](https://diglib.eg.org/server/api/core/bitstreams/0205c190-16aa-4f85-a26f-c7b3220683b9/content#page=3)
+
+## 5. 直接光照的成本和方差
+
+RIS 的收益取决于候选评分和完整评估之间有多大的成本差，以及评分能多好地预测真实贡献。用未遮挡贡献做评分时，可以让很多候选先经过发光、材质和几何项的评估，最后只对一个样本查询可见性。对同样一次可见性查询的预算，好的评分能让射线更常花在贡献较大的样本上。
+
+很亮但经常被挡住的灯可能取得很高的评分，然后在最终评估时贡献零。这会留下噪声。增加候选数能让选择更接近归一化后的目标分布，效果仍取决于目标函数和真实贡献有多接近。 [ReSTIR 原论文 §3.1](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=5) · [RTXDI 目标函数说明](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/NoiseAndBias.md#target-pdf)
+
+## 6. 加权蓄水池采样
+
+加权蓄水池采样（Weighted Reservoir Sampling，WRS）让 RIS 可以一边生成候选，一边抽样。以论文中只保留一个样本的版本为例，给定同一组候选及其权重，处理完后，每个候选被留下的概率恰好等于先存下整组候选、再按权重抽一次的概率。RIS 提供候选权重 $w_i=\hat p(x_i)/p(x_i)$，蓄水池按这些权重执行抽样。 [ReSTIR 原论文 §2.2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=4)
+
+### 6.1 每来一个候选，怎么更新
+
+蓄水池初始为空，累计权重 $S=0$。每收到一个权重为 $w$ 的候选 $x$，先把 $w$ 加进 $S$。若 $S>0$，以 $w/S$ 的概率令当前样本 $Y\leftarrow x$，其余情况下保留当前样本。具体做法是抽一个均匀随机数 $u\in[0,1)$，在 $u<w/S$ 时替换。
+
+第一个正权重候选到达时，$S=w$，它一定会入选。权重为零的候选不会被选中。**替换样本只改 $Y$，之前输入的权重依然留在 $S$ 里。** 当前样本代表整组已处理的候选，因此新候选的替换概率取决于前面所有候选的累计权重。 [ReSTIR 原论文算法 2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=4)
+
+### 6.2 三个候选的手算例子
+
+设 A、B、C 依次到达，权重分别是 $2$、$3$、$5$。
+
+1. **A 到达。** $S=2$。A 以 $2/2=100\%$ 的概率进入蓄水池。
+2. **B 到达。** $S=5$。B 以 $3/5=60\%$ 的概率替换 A。此时 A、B 留在池里的概率分别是 $40\%$ 和 $60\%$。
+3. **C 到达。** $S=10$。C 以 $5/10=50\%$ 的概率替换当前代表。其余 $50\%$ 的情况下，沿用上一步的结果。于是 A 的最终概率是 $40\%\times50\%=20\%$，B 的最终概率是 $60\%\times50\%=30\%$。
+
+最后 A、B、C 的入选概率分别为 $2/10$、$3/10$、$5/10$。每次运行只留下一个样本，这些概率描述的是固定候选序列、多次独立运行时各样本的出现频率。
+
+### 6.3 为什么留存概率等于权重占比
+
+假设处理完前 $k$ 个候选时，总权重为 $S_{\mathrm{old}}>0$，旧候选 $i$ 留在池里的概率为 $w_i/S_{\mathrm{old}}$。现在加入权重为 $w$ 的候选，得到新的总权重 $S_{\mathrm{new}}=S_{\mathrm{old}}+w$。旧候选 $i$ 在本轮结束后仍留在池里，需要它原本就在池里，并且这轮随机更新保留了旧样本。
+
+$$
+\begin{aligned}
+P(\text{旧候选 }i\text{ 在更新后留下})
+&=\frac{w_i}{S_{\mathrm{old}}}
+   \left(1-\frac{w}{S_{\mathrm{new}}}\right)\\
+&=\frac{w_i}{S_{\mathrm{old}}}\frac{S_{\mathrm{old}}}{S_{\mathrm{new}}}\\
+&=\frac{w_i}{S_{\mathrm{new}}}.
+\end{aligned}
+$$
+
+这次更新把所有旧候选的留存概率乘以同一个比例 $S_{\mathrm{old}}/S_{\mathrm{new}}$。新候选得到 $w/S_{\mathrm{new}}$ 的概率。第一个正权重候选已经满足这条规则，以后每次更新都保持它，所以处理完整组后，每个候选 $i$ 的入选概率就是 $w_i/\sum_j w_j$。 [ReSTIR 原论文式 (8)–(10)](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=4)
+
+### 6.4 流式 RIS 和时空复用
+
+流式 RIS 每生成一个候选，就计算 $w_i=\hat p(x_i)/p(x_i)$ 并立即更新蓄水池。一个像素只需保存当前样本 $Y$、累计权重 $S$ 和已处理的候选数 $M$。处理完全部候选后，若 $S>0$，用 $W=S/(M\,\hat p(Y))$ 得到最终贡献权重，并输出 $f(Y)W$。若 $S=0$，本组贡献为零。候选处理时间是 $O(M)$，为这次抽样保存的状态是 $O(1)$。原论文算法 1 写出批量 RIS，算法 2 给出蓄水池更新，算法 3 将两者接成流式 RIS。 [ReSTIR 原论文算法 1–3](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=3)
+
+蓄水池还可以合并。设两个候选组已经各自按原权重抽出了一个代表，权重和分别是 $S_A$、$S_B$。把两组视作一个更大的候选组时，可以按 $S_A:S_B$ 的比例选组，再取该组已经选好的代表。A 组内权重为 $w_i$ 的候选最终入选的概率为
+
+$$
+\underbrace{\frac{S_A}{S_A+S_B}}_{\text{选中 A 组}}\,
+\underbrace{\frac{w_i}{S_A}}_{\text{候选 }i\text{ 是 A 组代表}}
+=\frac{w_i}{S_A+S_B}.
+$$
+
+这个概率与把两组候选合在一起按原权重抽样一致。ReSTIR 时空复用利用了这种性质，从邻近像素或上一帧读取 reservoir。不同着色点的目标函数 $\hat p$ 会变，因此跨像素或跨帧使用样本时，还要根据当前着色点重新评估目标函数并调整权重。 [ReSTIR 原论文 §3.2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=5)
+
+## 7. 用 reservoir 做时域和空间复用
+
+当前像素先用流式 RIS 生成自己的初始 reservoir。**时域复用**用运动向量把当前像素重投影到上一帧，从有效的对应像素读取历史 reservoir。**空间复用**从当前帧的邻近像素读取 reservoir。每个来源都可以用一个代表样本 $Y$ 和它代表的候选组信息参与当前像素的重采样。原论文算法 5 先做时域复用，再做空间复用，最后着色。 [ReSTIR 原论文 §3.2、算法 5](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6)
+
+### 7.1 在当前着色点重新给样本打分
+
+如果来源和当前像素使用同一个目标函数，直接用各组的累计权重 $S$ 合并即可。跨像素或跨帧时，法线、材质、观察方向和光源相对位置都可能变化。要把来源 reservoir 的代表样本 $Y$ 放到当前像素重新求值，并用新旧目标评分的比值调整这组样本的合并权重。
+
+$$
+w_{\mathrm{reuse}} =
+S_{\mathrm{src}}\,
+\frac{\hat p_{\mathrm{cur}}(Y)}{\hat p_{\mathrm{src}}(Y)}
+$$
+
+例如，邻居的权重和 $S_{\mathrm{src}}=100$，它的代表样本在邻居处得分为 $4$，到当前像素得分为 $1$，这个邻居就以 $100\times1/4=25$ 的权重参与合并。当前像素自己的初始 reservoir 已经按 $\hat p_{\mathrm{cur}}$ 生成，所以它的评分比值为 $1$，直接用自己的 $S$。 [ReSTIR 原论文 §3.2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=5)
+
+### 7.2 从保存的 Y、M、W 计算合并权重
+
+原论文跨像素或跨帧保存的是代表样本 $Y$、它代表的候选数 $M$，以及最终贡献权重 $W$。由流式 RIS 的定义 $W_{\mathrm{src}}=S_{\mathrm{src}}/(M_{\mathrm{src}}\hat p_{\mathrm{src}}(Y))$，合并时可以直接写成
+
+$$
+w_{\mathrm{reuse}}=\hat p_{\mathrm{cur}}(Y)\,W_{\mathrm{src}}\,M_{\mathrm{src}}.
+$$
+
+每个输入 reservoir 给新一轮抽样提供一个代表样本。使用加权蓄水池更新规则，按各自的合并权重抽出新的代表 $Y_{\mathrm{out}}$，并累计所有合并权重 $S_{\mathrm{out}}$。候选数 $M_{\mathrm{out}}$ 则累加各个输入 reservoir 所代表的有效候选数。例如两个代表分别对应 $32$ 和 $64$ 个候选，合并后代表 $96$ 个候选。
+
+原论文算法 4 的基本合并用 $W_{\mathrm{out}}=S_{\mathrm{out}}/(M_{\mathrm{out}}\hat p_{\mathrm{cur}}(Y_{\mathrm{out}}))$ 得到输出权重。最终采用当前像素的着色和可见性，计算 $f_{\mathrm{cur}}(Y_{\mathrm{out}})W_{\mathrm{out}}$。论文 §4 进一步讨论跨表面复用的偏差与校正。 [ReSTIR 原论文算法 4–5、§4](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6)
+
+## 8. 一帧内的 ReSTIR DI 流程
+
+把 ReSTIR DI 分成初始 RIS、时域复用、空间复用和最终着色四个阶段。以下方案把可见性查询放在最终着色，复用阶段采用 RTXDI 的 `BASIC` 思路。每个阶段都为下一阶段提供一份明确的结果，便于单独验证。 [RTXDI 集成文档](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#7-perform-light-sampling-and-resampling) · [RTXDI 偏差校正文档](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/NoiseAndBias.md#spatiotemporal-reuse-bias)
+
+```mermaid
+flowchart TD
+    G["当前帧表面与光源数据"] --> I["初始 RIS"]
+    I --> T["时域复用"]
+    H["上一帧 reservoir 和表面数据"] --> T
+    MV["当前帧运动向量"] --> T
+    T --> S["空间复用：读取邻居的时域结果"]
+    S --> F["最终着色：查询当前像素到 Y 的可见性"]
+    F --> L["直接光照 → 降噪"]
+    S --> N["保存最终 reservoir，供下一帧复用"]
+```
+
+### 8.1 初始 RIS
+
+从当前像素的表面数据得到着色位置、法线、观察方向和材质。从容易抽样的光源分布生成 $M_0$ 个候选，对每个候选依次执行：
+
+1. 记录灯光样本的身份和参数。面光源样本可以用灯的身份和灯面上的采样坐标表示。
+2. 得到生成该样本的源 PDF $p(x_i)$。例如，选灯概率乘以给定该灯的面上采样密度。
+3. 用当前表面的未遮挡贡献计算目标评分 $\hat p_{\mathrm{cur}}(x_i)$，以 $w_i=\hat p_{\mathrm{cur}}(x_i)/p(x_i)$ 更新蓄水池。
+
+结束后输出初始 reservoir $(Y,M,W)$，其中 $W=S/(M\hat p_{\mathrm{cur}}(Y))$。$S$ 是本轮抽样的累计权重，结束时可以折算进 $W$。整组权重为零时，输出空 reservoir。 [ReSTIR 原论文算法 3](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=5)
+
+### 8.2 时域复用
+
+用运动向量把当前着色点重投影到上一帧，再结合前后帧的深度、法线等信息判断能否读取对应位置的历史 reservoir。重投影落在上一帧画面外、当前表面刚显露出来，或者历史灯光样本已经失效时，就使用当前像素的初始 reservoir。动态光源还需要跨帧对应关系，使历史光源身份和采样参数能在本帧重建出有效样本。 [RTXDI 时域复用](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/ShaderAPI.md#rtxdi_ditemporalresampling) · [RTXDI 光源索引映射](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#1-allocate-resources-once)
+
+将当前像素的初始 reservoir 和通过检查的历史 reservoir 一起送入合并。对来源 $r$，使用当前表面的评分和来源的归一化权重：
+
+$$
+w_{\mathrm{merge}}(r)
+=\hat p_{\mathrm{cur}}(Y_r)\,W_r\,M_r^{\mathrm{eff}}.
+$$
+
+$M_r^{\mathrm{eff}}$ 是本轮允许该来源代表的有效候选数，时域历史的上限通过它限制旧样本的影响。抽出新的代表并完成归一化，得到当前像素的时域 reservoir。 [ReSTIR 原论文算法 4](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6) · [原论文 §5 的历史加权](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=10)
+
+### 8.3 空间复用
+
+从当前帧中心像素周围挑选邻居，结合深度、法线等条件筛选几何上相近的表面。取中心和这些邻居的时域 reservoir，在中心表面给每个代表样本重新打分，再执行相同的合并规则。
+
+同一轮空间复用统一读取时域阶段已经写完的结果，并写到本轮的空间输出。如果进行第二轮空间复用，它读取第一轮空间复用的完整结果。这样每个像素看到的邻居数据都来自同一个阶段。 [ReSTIR 原论文算法 5](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6) · [RTXDI 空间复用](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/ShaderAPI.md#rtxdi_dispatialresampling)
+
+时域和空间合并都分成两个动作。**选择代表之前**，把各来源的代表 $Y_r$ 放到当前表面求值，用合并权重抽出本轮的 $Y$。**确定代表之后**，采用 `BASIC` 时，将同一个最终样本 $Y$ 放回各参与合并的来源表面求目标评分，用这些评分归一化本轮的输出权重 $W$。输出还包括新的 $Y$ 和累计的有效候选数 $M$，供下一轮继续合并。 [RTXDI 偏差校正文档](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/NoiseAndBias.md#spatiotemporal-reuse-bias)
+
+### 8.4 最终着色和历史
+
+在当前帧重建最终 reservoir 的灯光样本 $Y$，从当前着色点向它查询可见性。再用当前表面的材质、几何和发光数据得到 RGB 贡献，并乘最终权重：
+
+$$
+L_{\mathrm{direct}}
+=V_{\mathrm{cur}}(Y)\,F_{\mathrm{cur,unoccluded}}(Y)\,W_{\mathrm{final}}.
+$$
+
+被遮挡时 $V_{\mathrm{cur}}(Y)=0$，本次直接光贡献为零。直接光照交给降噪，最终 reservoir 留给下一帧的时域复用。原论文还讨论了在复用之前查可见性并丢弃遮挡样本的变体，它改变了来源能够产生哪些样本。 [RTXDI 最终着色与降噪](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#8-shade) · [ReSTIR 原论文的可见性复用](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6)
+
+### 8.5 分阶段验证
+
+1. **只启用初始 RIS。** 关闭降噪，用积累后的线性 HDR 均值与同场景的直接光参考对比，检查源 PDF、目标评分和最终权重。
+2. **加入时域复用。** 检查相机移动、表面刚显露和灯光变化时的历史选取与回退。
+3. **加入空间复用。** 在墙角、阴影边界和几何交界处检查稳定的亮度偏差，同时观察噪声与 GPU 耗时，再评估降噪后的结果。
