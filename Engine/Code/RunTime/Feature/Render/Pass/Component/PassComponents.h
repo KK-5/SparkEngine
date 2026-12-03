@@ -66,7 +66,10 @@ namespace Spark::Render
     ////////////////////////////////////////////////////
     struct PassName
     {
-        ObjectName m_name {};
+        ObjectName  m_name {};
+        //! The string literal the pass was registered with. ObjectName keeps its text only in
+        //! debug builds, so a capture, a debug marker or a release-build assert reads this.
+        const char* m_debugName {nullptr};
     };
 
     struct PassExecuteQueue

@@ -46,7 +46,7 @@ namespace Spark::Render
                 m_name.GetCStr());
             m_context->Add<PassTag>(pass);
 
-            m_context->Add<PassName>(pass, PassName{m_name});
+            m_context->Add<PassName>(pass, PassName{m_name, m_debugName});
             m_context->Add<AccelerationStructurePassTag>(pass);
             m_context->Add<PassExecuteQueue>(pass, PassExecuteQueue{m_queue});
 
@@ -65,16 +65,19 @@ namespace Spark::Render
 
     private:
         template<typename T>
-        friend AccelerationStructurePassBuilder<T> RegisterAccelerationStructurePass(PassContext&, ObjectName);
+        friend AccelerationStructurePassBuilder<T> RegisterAccelerationStructurePass(PassContext&, ObjectName, const char*);
 
-        AccelerationStructurePassBuilder(PassContext& ctx, ObjectName name)
+        AccelerationStructurePassBuilder(PassContext& ctx, ObjectName name, const char* debugName)
             : m_context(&ctx)
             , m_name(name)
+            , m_debugName(debugName)
         {
         }
 
         PassContext*                              m_context;
         ObjectName                                m_name;
+        //! The literal the caller registered with; ObjectName drops its text in shipping builds.
+        const char*                               m_debugName {nullptr};
         RHI::HardwareQueueClass                   m_queue {};
         bool                                      m_active {true};
         eastl::function<void(RenderGraphBuilder&)> m_buildFunction;
@@ -83,11 +86,12 @@ namespace Spark::Render
     };
 
     template<typename PassTag>
-    AccelerationStructurePassBuilder<PassTag> RegisterAccelerationStructurePass(PassContext& ctx, ObjectName name)
+    AccelerationStructurePassBuilder<PassTag> RegisterAccelerationStructurePass(
+        PassContext& ctx, ObjectName name, const char* debugName)
     {
-        return AccelerationStructurePassBuilder<PassTag>(ctx, name);
+        return AccelerationStructurePassBuilder<PassTag>(ctx, name, debugName);
     }
 }
 
 #define SPARK_ACCELERATION_STRUCTURE_PASS(ctx, NAME) \
-    ::Spark::Render::RegisterAccelerationStructurePass<SPARK_PASS_TAG(NAME)>((ctx), ::Spark::ObjectName(NAME))
+    ::Spark::Render::RegisterAccelerationStructurePass<SPARK_PASS_TAG(NAME)>((ctx), ::Spark::ObjectName(NAME), (NAME))

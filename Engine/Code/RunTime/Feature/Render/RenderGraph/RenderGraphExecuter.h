@@ -55,9 +55,11 @@ namespace Spark::Render
 
         //! Records and submits every Scope in stream order. Each queue keeps one CommandList
         //! open, submitted before a Scope that waits or carries WorkStartTag, and after one
-        //! that signals.
+        //! that signals. Every Scope is wrapped in a debug-marker region named after the pass
+        //! that owns it, so a capture tool lists passes rather than bare draws.
         void ExecuteScopes(
-            RHIContext& rhiContext, RHI::Factory& factory, RHI::Device& device, RHI::CommandQueueContext& queues);
+            PassContext& passContext, RHIContext& rhiContext, RHI::Factory& factory, RHI::Device& device,
+            RHI::CommandQueueContext& queues);
 
         //! A Scope's own work, between its barriers: its render pass if it has one, its state,
         //! and its submit range.

@@ -351,7 +351,7 @@ namespace Spark::Render
             SubmitTileMappings<RHI::ImageTileMappingRequest>(events, queue, "image");
         }
 
-        m_executer.ExecuteScopes(context, *factory, *m_device, m_commandQueueContext);
+        m_executer.ExecuteScopes(passContext, context, *factory, *m_device, m_commandQueueContext);
 
         // The uploads the Scopes acquired are over, their acquires recorded.
         {

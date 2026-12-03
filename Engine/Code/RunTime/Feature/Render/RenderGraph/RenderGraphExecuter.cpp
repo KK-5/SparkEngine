@@ -257,7 +257,8 @@ namespace Spark::Render
     }
 
     void RenderGraphExecuter::ExecuteScopes(
-        RHIContext& rhiContext, RHI::Factory& factory, RHI::Device& device, RHI::CommandQueueContext& queues)
+        PassContext& passContext, RHIContext& rhiContext, RHI::Factory& factory, RHI::Device& device,
+        RHI::CommandQueueContext& queues)
     {
         eastl::array<RHI::CommandList*, RHI::HardwareQueueClassCount> recording {};
 
@@ -285,6 +286,19 @@ namespace Spark::Render
             commandList = nullptr;
         };
 
+        // A Scope is named after the pass that owns it, by the literal it was registered with:
+        // ObjectName keeps its text only in debug builds, so its hash would label every region
+        // the same way once NDEBUG is on.
+        auto markerNameOf = [&](Pass pass) -> const char*
+        {
+            const auto* name = passContext.TryGet<PassName>(pass);
+            if (name == nullptr)
+            {
+                return "Unnamed Pass";
+            }
+            return name->m_debugName != nullptr ? name->m_debugName : name->m_name.GetCStr();
+        };
+
         for (auto [scope, data] : rhiContext.GetStorage<Scope>().each())
         {
             const eastl::span<const RHIHandle> attachments = GetScopeAttachments(rhiContext, scope);
@@ -306,6 +320,11 @@ namespace Spark::Render
 
             RHI::CommandList* commandList = open(queueClass);
 
+            // One region per Scope, so a capture lists passes instead of a flat stream of
+            // draws. It opens after the submits above and closes before the ones below: a
+            // marker may not span a list that was closed underneath it.
+            commandList->BeginMarker(markerNameOf(data.m_pass));
+
             QueueScopeUploadAcquires(commandList, rhiContext, scope);
             QueueScopePreBarriers(commandList, rhiContext, attachments);
             commandList->FlushBarriers();
@@ -314,6 +333,8 @@ namespace Spark::Render
 
             // Flushed together with whatever comes next on this CommandList.
             QueueScopePostBarriers(commandList, rhiContext, attachments);
+
+            commandList->EndMarker();
 
             if (const auto* signal = rhiContext.TryGet<ScopeSignal>(scope))
             {

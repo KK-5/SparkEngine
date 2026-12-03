@@ -100,7 +100,7 @@ namespace Spark::Render
                 m_name.GetCStr());
             m_context->Add<PassTag>(pass);
 
-            m_context->Add<PassName>(pass, PassName{m_name});
+            m_context->Add<PassName>(pass, PassName{m_name, m_debugName});
             m_context->Add<ComputePassTag>(pass);
             m_context->Add<PassExecuteQueue>(pass, PassExecuteQueue{m_queue});
 
@@ -159,16 +159,19 @@ namespace Spark::Render
         };
 
         template<typename T>
-        friend ComputePassBuilder<T> RegisterComputePass(PassContext&, ObjectName);
+        friend ComputePassBuilder<T> RegisterComputePass(PassContext&, ObjectName, const char*);
 
-        ComputePassBuilder(PassContext& ctx, ObjectName name)
+        ComputePassBuilder(PassContext& ctx, ObjectName name, const char* debugName)
             : m_context(&ctx)
             , m_name(name)
+            , m_debugName(debugName)
         {
         }
 
         PassContext*            m_context;
         ObjectName              m_name;
+        //! The literal the caller registered with; ObjectName drops its text in shipping builds.
+        const char*             m_debugName {nullptr};
         RHI::HardwareQueueClass m_queue {};
         bool                    m_active            {true};
 
@@ -188,11 +191,11 @@ namespace Spark::Render
     // Factory functions
     // ================================================================
     template<typename PassTag>
-    ComputePassBuilder<PassTag> RegisterComputePass(PassContext& ctx, ObjectName name)
+    ComputePassBuilder<PassTag> RegisterComputePass(PassContext& ctx, ObjectName name, const char* debugName)
     {
-        return ComputePassBuilder<PassTag>(ctx, name);
+        return ComputePassBuilder<PassTag>(ctx, name, debugName);
     }
 } // namespace Spark::Render
 
 #define SPARK_COMPUTE_PASS(ctx, NAME) \
-    ::Spark::Render::RegisterComputePass<SPARK_PASS_TAG(NAME)>((ctx), ::Spark::ObjectName(NAME))
+    ::Spark::Render::RegisterComputePass<SPARK_PASS_TAG(NAME)>((ctx), ::Spark::ObjectName(NAME), (NAME))

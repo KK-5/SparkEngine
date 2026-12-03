@@ -174,7 +174,7 @@ namespace Spark::Render
                 m_name.GetCStr());
             m_context->Add<PassTag>(pass);
 
-            m_context->Add<PassName>(pass, PassName{m_name});
+            m_context->Add<PassName>(pass, PassName{m_name, m_debugName});
             m_context->Add<RenderPassTag>(pass);
             m_context->Add<PassExecuteQueue>(pass, PassExecuteQueue{m_queue});
 
@@ -223,16 +223,20 @@ namespace Spark::Render
 
     private:
         template<typename T>
-        friend RenderPassBuilder<T> RegisterRenderPass(PassContext&, ObjectName);
+        friend RenderPassBuilder<T> RegisterRenderPass(PassContext&, ObjectName, const char*);
 
-        RenderPassBuilder(PassContext& ctx, ObjectName name)
+        RenderPassBuilder(PassContext& ctx, ObjectName name, const char* debugName)
             : m_context(&ctx)
             , m_name(name)
+            , m_debugName(debugName)
         {
         }
 
         PassContext*            m_context;
         ObjectName              m_name;
+        //! Not part of the pass's identity: the literal the caller registered it with, kept
+        //! because ObjectName drops its text in shipping builds.
+        const char*             m_debugName {nullptr};
         RHI::HardwareQueueClass m_queue {};
         bool                    m_active            {true};
 
@@ -252,11 +256,11 @@ namespace Spark::Render
     };
 
     template<typename PassTag>
-    RenderPassBuilder<PassTag> RegisterRenderPass(PassContext& ctx, ObjectName name)
+    RenderPassBuilder<PassTag> RegisterRenderPass(PassContext& ctx, ObjectName name, const char* debugName)
     {
-        return RenderPassBuilder<PassTag>(ctx, name);
+        return RenderPassBuilder<PassTag>(ctx, name, debugName);
     }
 }
 
 #define SPARK_RENDER_PASS(ctx, NAME) \
-    ::Spark::Render::RegisterRenderPass<SPARK_PASS_TAG(NAME)>((ctx), ::Spark::ObjectName(NAME))
+    ::Spark::Render::RegisterRenderPass<SPARK_PASS_TAG(NAME)>((ctx), ::Spark::ObjectName(NAME), (NAME))

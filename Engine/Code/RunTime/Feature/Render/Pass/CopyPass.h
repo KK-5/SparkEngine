@@ -50,7 +50,7 @@ namespace Spark::Render
                 m_name.GetCStr());
             m_context->Add<PassTag>(pass);
 
-            m_context->Add<PassName>(pass, PassName{m_name});
+            m_context->Add<PassName>(pass, PassName{m_name, m_debugName});
             m_context->Add<CopyPassTag>(pass);
             m_context->Add<PassExecuteQueue>(pass, PassExecuteQueue{m_queue});
 
@@ -69,16 +69,19 @@ namespace Spark::Render
 
     private:
         template<typename T>
-        friend CopyPassBuilder<T> RegisterCopyPass(PassContext&, ObjectName);
+        friend CopyPassBuilder<T> RegisterCopyPass(PassContext&, ObjectName, const char*);
 
-        CopyPassBuilder(PassContext& ctx, ObjectName name)
+        CopyPassBuilder(PassContext& ctx, ObjectName name, const char* debugName)
             : m_context(&ctx)
             , m_name(name)
+            , m_debugName(debugName)
         {
         }
 
         PassContext*                               m_context;
         ObjectName                                 m_name;
+        //! The literal the caller registered with; ObjectName drops its text in shipping builds.
+        const char*                                m_debugName {nullptr};
         RHI::HardwareQueueClass                    m_queue {};
         bool                                       m_active    {true};
         eastl::function<void(RenderGraphBuilder&)> m_buildFunction;
@@ -90,11 +93,11 @@ namespace Spark::Render
     // Factory functions
     // ================================================================
     template<typename PassTag>
-    CopyPassBuilder<PassTag> RegisterCopyPass(PassContext& ctx, ObjectName name)
+    CopyPassBuilder<PassTag> RegisterCopyPass(PassContext& ctx, ObjectName name, const char* debugName)
     {
-        return CopyPassBuilder<PassTag>(ctx, name);
+        return CopyPassBuilder<PassTag>(ctx, name, debugName);
     }
 } // namespace Spark::Render
 
 #define SPARK_COPY_PASS(ctx, NAME) \
-    ::Spark::Render::RegisterCopyPass<SPARK_PASS_TAG(NAME)>((ctx), ::Spark::ObjectName(NAME))
+    ::Spark::Render::RegisterCopyPass<SPARK_PASS_TAG(NAME)>((ctx), ::Spark::ObjectName(NAME), (NAME))
