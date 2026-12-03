@@ -28,6 +28,15 @@ add_custom_target(copy_dxc_dlls ALL
     COMMENT "Copying DXC DLLs"
 )
 
+# 拷贝 PIX 事件运行时 DLL 到输出目录（标记区域需要它）
+add_custom_target(copy_pix_event_dlls ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${THIRD_PARTY_DIR}/WinPixEventRuntime/bin/x64/WinPixEventRuntime.dll"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>"
+    COMMENT "Copying WinPixEventRuntime DLL"
+)
+
 # 拷贝 UI 字体到输出目录
 add_custom_target(copy_ui_fonts ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>"

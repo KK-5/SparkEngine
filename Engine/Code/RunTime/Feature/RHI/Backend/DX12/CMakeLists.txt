@@ -68,7 +68,13 @@ target_link_libraries(${TARGET_NAME}
         SparkRHI
         d3d12
         dxgi
+    PRIVATE
+        WinPixEventRuntime
 )
+
+# pix3.h only turns its API on for _DEBUG / PROFILE builds, and this backend records
+# markers in every configuration so a capture of a profiling build still reads as passes.
+target_compile_definitions(${TARGET_NAME} PRIVATE USE_PIX)
 
 target_include_directories(
   ${TARGET_NAME}

@@ -20,6 +20,8 @@
  */
 #pragma once
 
+#include <EASTL/string_view.h>
+
 #include <RHI/Attachment/AttachmentEnums.h>
 #include <RHI/Device/DeviceObject.h>
 #include <RHI/Viewport/Viewport.h>
@@ -74,6 +76,17 @@ namespace Spark::RHI
         /// Closes the command list after recording commands.
         /// @note: This should be called after all commands have been recorded.
         virtual void Close() = 0;
+
+        //! Opens a named debug-marker region on this command list. Regions nest, and each
+        //! BeginMarker is closed by the matching EndMarker. A backend or a run without a
+        //! capture tool attached is free to record nothing.
+        //! @param name  Shown by tools (PIX, RenderDoc) as the region's label. It does not
+        //!              have to outlive the call.
+        //! @param color An optional colour a tool may use to draw the region.
+        virtual void BeginMarker(eastl::string_view name, uint32_t color = 0) = 0;
+
+        //! Closes the innermost marker opened by BeginMarker on this command list.
+        virtual void EndMarker() = 0;
 
         //! Sets the pipeline state object for subsequent draw/dispatch calls.
         //! Must be called before BindShaderInputsForDraw/Dispatch.

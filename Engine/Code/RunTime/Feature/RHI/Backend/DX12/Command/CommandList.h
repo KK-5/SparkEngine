@@ -60,6 +60,8 @@ namespace Spark::RHI::DX12
 
         void Open() override;
         void Close() override;
+        void BeginMarker(eastl::string_view name, uint32_t color) override;
+        void EndMarker() override;
 
         //////////////////////////////////////////////////////////////////////////
         // CommandListBase

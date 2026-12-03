@@ -60,6 +60,19 @@ if(NOT TARGET stb)
     target_include_directories(stb INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/stb)
 endif()
 
+if(NOT TARGET WinPixEventRuntime)
+    Message(STATUS "Import WinPixEventRuntime")
+    # Named D3D12 marker regions. The SDK's BeginEvent only takes an opaque blob; the text
+    # encoding PIX (and RenderDoc) decode lives in this runtime, so markers do not exist
+    # without it. Vendor copy of the NuGet package, MIT licensed.
+    add_library(WinPixEventRuntime SHARED IMPORTED GLOBAL)
+    set_target_properties(WinPixEventRuntime PROPERTIES
+        IMPORTED_IMPLIB            "${CMAKE_CURRENT_SOURCE_DIR}/WinPixEventRuntime/lib/x64/WinPixEventRuntime.lib"
+        IMPORTED_LOCATION          "${CMAKE_CURRENT_SOURCE_DIR}/WinPixEventRuntime/bin/x64/WinPixEventRuntime.dll"
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/WinPixEventRuntime/include"
+    )
+endif()
+
 if(NOT TARGET nlohmann_json)
     Message(STATUS "Import nlohmann/json")
     # Header-only. Public headers may only include <nlohmann/json_fwd.hpp>; the 25k-line

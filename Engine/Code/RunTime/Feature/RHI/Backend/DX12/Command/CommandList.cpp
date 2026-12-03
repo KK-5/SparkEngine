@@ -19,6 +19,10 @@
 
 #include "CommandList.h"
 
+#include <string.h>
+
+#include <pix3.h>
+
 #include <Log/ILogSystem.h>
 
 #include <ID3D12Factory.h>
@@ -75,13 +79,32 @@ namespace Spark::RHI::DX12
 
     void CommandList::Open()
     {
-        // Use PIXBeginEvent mark the command, now it is undefine.
+        // Marker regions are opened per pass by the caller through BeginMarker; a command
+        // list carries no label of its own.
     }
 
     void CommandList::Close()
     {
         FlushBarriers();
         CommandListBase::Close();
+    }
+
+    void CommandList::BeginMarker(eastl::string_view name, uint32_t color)
+    {
+        // D3D12 has no string form of BeginEvent: PIX encodes the text into the blob the API
+        // takes, and both PIX and RenderDoc decode it back. The label is copied into a stack
+        // buffer so the caller's text need not outlive the call.
+        char label[128];
+        const size_t length = name.size() < sizeof(label) - 1 ? name.size() : sizeof(label) - 1;
+        memcpy(label, name.data(), length);
+        label[length] = '\0';
+
+        PIXBeginEvent(GetCommandList(), static_cast<UINT64>(color), "%s", label);
+    }
+
+    void CommandList::EndMarker()
+    {
+        PIXEndEvent(GetCommandList());
     }
 
     void CommandList::SetParentQueue(CommandQueue* parentQueue)
