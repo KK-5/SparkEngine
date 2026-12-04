@@ -28,6 +28,7 @@
 #include "DrawList/DrawListCullingSystem.h"
 #include "Geometry/MeshGeometrySystem.h"
 #include "RayTracing/RayTracingSceneSystem.h"
+#include "Picking/PickingSystem.h"
 #include "Scene/SceneTextureSystem.h"
 
 namespace Spark::Render
@@ -93,6 +94,7 @@ namespace Spark::Render
         InstanceBindingSystem m_instanceBindingSystem;
         RayTracingSceneSystem m_rayTracingSceneSystem;
         RayTracingBindingSystem m_rayTracingBindingSystem;
+        PickingSystem         m_pickingSystem;
         DrawListCullingSystem m_drawListCullingSystem;
         DrawGroupSystem       m_drawGroupSystem;
         DrawContext           m_drawContext;

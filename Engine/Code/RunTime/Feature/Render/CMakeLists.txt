@@ -19,6 +19,7 @@ set(SOURCES
     Feature/Translucency/TranslucencyPass.cpp
     Feature/Tonemap/TonemapPass.cpp
     Feature/DebugDisplay/DebugDisplayPass.cpp
+    Picking/PickingSystem.cpp
     Feature/Velocity/VelocityResolvePass.cpp
     Feature/TemporalAA/TemporalAAPass.cpp
     Feature/SceneDownsample/SceneDownsamplePass.cpp

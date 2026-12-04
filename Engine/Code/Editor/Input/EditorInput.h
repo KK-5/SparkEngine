@@ -42,6 +42,10 @@ namespace Editor
     private:
         void FindOrCreateEditorCamera();
 
+        //! A click in the scene becomes a pick here: the viewport's mouse events are the ones
+        //! routed to this handler (EditorUI::WantCaptureMouse keeps the panels' for itself).
+        void RequestPick(float screenX, float screenY);
+
         float m_moveSpeed    = 10.f;
         float m_rotateSpeed  = 0.1f;
 
@@ -52,9 +56,11 @@ namespace Editor
         bool m_keyQ = false;
         bool m_keyE = false;
 
-        bool m_mouseLeftHeld  = false;
-        float m_lastMouseX = 0.f;
-        float m_lastMouseY = 0.f;
+        //! The right button turns the camera; the left one acts on the scene (picks, later box
+        //! selects).
+        bool  m_mouseRightHeld = false;
+        float m_lastMouseX     = 0.f;
+        float m_lastMouseY     = 0.f;
 
         Spark::Entity m_editorCamera = Spark::NullEntity;
     };

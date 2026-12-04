@@ -233,6 +233,8 @@ namespace Spark::Render
         m_instanceBindingSystem.SetUp(passContext);
         m_sceneBindingSystem.SetUp(passContext);
         m_rayTracingSceneSystem.SetUp(passContext);
+        // After the TLAS build: a pick traces against the scene this frame.
+        m_pickingSystem.SetUp(passContext);
     }
 
     void RenderSystem::SetUpDefaultPipeline()
@@ -327,10 +329,8 @@ namespace Spark::Render
 
         // Overlays the viewport's debug signal on the tonemapped image when one is asked for
         // (Normals / Confidence / Gradient); declares nothing, and is skipped, in Lit modes.
-        // Three passes write the swap chain in this order — tonemap (clear + Lit), this one
-        // (overwrite the view rect), then the UI on top — and only the first two pin it in the
-        // graph: DebugDisplayPass takes "SwapChain" .From("TonemapPass"), while UIPass still
-        // relies on being declared here last.
+        // It pins itself after the tonemap with .From("TonemapPass"); UIPass still relies on
+        // being declared last.
         auto debugDisplayPassCfg = DebugDisplayPass::DefaultConfig();
         DebugDisplayPass::SetUp(passContext, debugDisplayPassCfg);
 
@@ -353,6 +353,7 @@ namespace Spark::Render
         m_instanceBindingSystem.Init(rhiCtxForInit);
         m_rayTracingSceneSystem.Init(rhiCtxForInit);
         m_rayTracingBindingSystem.Init(rhiCtxForInit);
+        m_pickingSystem.Init(rhiCtxForInit);
         m_shadowViewSystem.Init(rhiCtxForInit);
         m_shadowMaskSystem.Init(rhiCtxForInit);
 
@@ -390,6 +391,7 @@ namespace Spark::Render
         m_drawListCullingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
         m_drawGroupSystem.Shutdown(m_pipeline.GetPassContext());
         m_rayTracingBindingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
+        m_pickingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
         m_rayTracingSceneSystem.Shutdown(*RHI::RHIExecuteContext::Current());
         m_instanceBindingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
         m_geometryBindingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
@@ -459,7 +461,13 @@ namespace Spark::Render
 
         m_uiProcessFeature.Process();
 
+        // After the encodings above, before the graph: latches a click for this frame's pick.
+        m_pickingSystem.Update();
+
         m_renderGraph.ExecutePipeline(passContext, renderSize, outputSize);
+        // The graph waited for the fences of a frame frameCountMax - 1 old, so this frame's
+        // readback is complete.
+        m_pickingSystem.EndFrame(rhiCtx);
         m_viewBindingSystem.AdvanceHistory(rhiCtx, time);
         m_swapChain->Present();
     }
