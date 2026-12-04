@@ -18,11 +18,13 @@ set(SOURCES
     Feature/Skybox/SkyboxPass.cpp
     Feature/Translucency/TranslucencyPass.cpp
     Feature/Tonemap/TonemapPass.cpp
+    Feature/DebugDisplay/DebugDisplayPass.cpp
     Feature/Velocity/VelocityResolvePass.cpp
     Feature/TemporalAA/TemporalAAPass.cpp
     Feature/SceneDownsample/SceneDownsamplePass.cpp
     Feature/Bloom/BloomPass.cpp
     Feature/PostProcess/PostProcessResources.cpp
+    Feature/PostProcess/FullScreenPass.cpp
     Feature/SceneTextures/SceneTextures.cpp
     Feature/HZB/HZBPass.cpp
     Feature/AmbientOcclusion/AmbientOcclusionPass.cpp

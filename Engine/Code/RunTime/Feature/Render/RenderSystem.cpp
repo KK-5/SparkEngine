@@ -45,6 +45,7 @@
 #include <Feature/Shadow/ShadowPass.h>
 #include <Feature/Skybox/SkyboxPass.h>
 #include <Feature/Tonemap/TonemapPass.h>
+#include <Feature/DebugDisplay/DebugDisplayPass.h>
 #include <Feature/Velocity/VelocityResolvePass.h>
 #include <Feature/TemporalAA/TemporalAAPass.h>
 #include <Feature/Translucency/TranslucencyPass.h>
@@ -323,6 +324,15 @@ namespace Spark::Render
         // swap chain, which it imports. UIPass draws on top afterwards.
         auto tonemapPassCfg = TonemapPass::DefaultConfig();
         TonemapPass::SetUp(passContext, tonemapPassCfg);
+
+        // Overlays the viewport's debug signal on the tonemapped image when one is asked for
+        // (Normals / Confidence / Gradient); declares nothing, and is skipped, in Lit modes.
+        // Three passes write the swap chain in this order — tonemap (clear + Lit), this one
+        // (overwrite the view rect), then the UI on top — and only the first two pin it in the
+        // graph: DebugDisplayPass takes "SwapChain" .From("TonemapPass"), while UIPass still
+        // relies on being declared here last.
+        auto debugDisplayPassCfg = DebugDisplayPass::DefaultConfig();
+        DebugDisplayPass::SetUp(passContext, debugDisplayPassCfg);
 
         UIPass::SetUp(passContext, m_rednerUI);
     }

@@ -220,7 +220,7 @@ C3 不只是平滑：灯开关这类单帧事件只产生一帧梯度，立即�
 
 - 从 C++ 上传 `prevInvView`，用 `mul(invView, viewOrigin)` 或对应的上一帧矩阵求相机位置。BRDF 使用来源帧相机和原始采样点计算 `V`。旧采样点用其实际光栅像素、历史深度和上一帧 jitter 反投影。 [视图数据上传](../Engine/Code/RunTime/Feature/Render/Binding/View/ViewBindingSystem.cpp#L93-L95) · [来源帧视线](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L128-L145)
 - 旧样本向本帧复测时，在它原来的世界位置上加接收面位移。静止时这段位移应为零，前后两帧的亚像素光栅落点差异不会直接进入复测位置。 [接收点搬运](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L146-L151)
-- `Gradient` 视图用红色显示镜面相对梯度、蓝色显示漫反射相对梯度，两路都变化时显示紫色。去掉了绿色镜面占比，并暂时关闭四趟空间滤波。原来的步长 1/2/4/8 会让单个探针的差值覆盖约 `62×62` 个渲染像素，关闭后可直接看到产生差值的 `2×2` 探针。 [调试颜色映射](../Engine/Asset/Shaders/Tonemap/Tonemap.hlsl#L116-L128)
+- `Gradient` 视图用红色显示镜面相对梯度、蓝色显示漫反射相对梯度，两路都变化时显示紫色。去掉了绿色镜面占比，并暂时关闭四趟空间滤波。原来的步长 1/2/4/8 会让单个探针的差值覆盖约 `62×62` 个渲染像素，关闭后可直接看到产生差值的 `2×2` 探针。 [调试颜色映射](../Engine/Asset/Shaders/DebugDisplay/DebugDisplay.hlsl#L83-L97)
 
 ### 编辑器验证与待查现象
 
