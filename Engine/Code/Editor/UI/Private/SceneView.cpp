@@ -34,7 +34,6 @@ namespace Editor
 
         m_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
 
-        ImVec2 viewportPos  = ImGui::GetCursorScreenPos();
         ImVec2 viewportSize = ImGui::GetContentRegionAvail();
         if (viewportSize.x <= 0 || viewportSize.y <= 0)
         {

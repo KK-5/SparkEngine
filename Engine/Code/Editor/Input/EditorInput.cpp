@@ -1,12 +1,17 @@
 #include "EditorInput.h"
 
+#include <cmath>
+
 #include <Log/ILogSystem.h>
 #include <ECS/ExecuteContext.h>
 #include <Hierarchy/HierarchyComponent.h>
+#include <Service/Service.h>
 
 #include <Feature/Camera/Components.h>
 #include <Feature/Transform/Components.h>
 #include <Math/MathUtils.h>
+#include <Render/Picking/PickingBus.h>
+#include <UI/UIBaseSystem.h>
 
 namespace Editor
 {
@@ -55,20 +60,26 @@ namespace Editor
 
     void EditorInputSystem::OnMouseButtonEvent(MouseButtonEvent event)
     {
-        if (event.button == MouseButton::Left)
+        if (event.button == MouseButton::Right)
         {
-            m_mouseLeftHeld = (event.state == InputState::Press);
-            if (m_mouseLeftHeld)
+            m_mouseRightHeld = (event.state == InputState::Press);
+            if (m_mouseRightHeld)
             {
                 m_lastMouseX = event.xPos;
                 m_lastMouseY = event.yPos;
             }
+            return;
+        }
+
+        if (event.button == MouseButton::Left && event.state == InputState::Press)
+        {
+            RequestPick(event.xPos, event.yPos);
         }
     }
 
     void EditorInputSystem::OnMouseCursorPosEvent(MouseCursorPosEvent event)
     {
-        if (!m_mouseLeftHeld)
+        if (!m_mouseRightHeld)
         {
             return;
         }
@@ -151,5 +162,63 @@ namespace Editor
         }
 
         transform->m_position += movement * (m_moveSpeed * time.m_realDeltaTime);
+    }
+
+    void EditorInputSystem::RequestPick(float screenX, float screenY)
+    {
+        if (m_editorCamera == NullEntity)
+        {
+            return;
+        }
+
+        auto* ui = Service<UI::UIBaseSystem>::Get();
+        if (ui == nullptr)
+        {
+            return;
+        }
+
+        //! The rectangle the scene is rendered into, the one RenderSystem feeds the view. It is
+        //! last frame's (the UI runs after this tick), which a click does not notice.
+        const Math::Vector2Int viewOrigin = ui->GetFrameBufferPos();
+        const Math::Vector2Int viewSize   = ui->GetFrameBufferSize();
+        if (viewSize.x <= 0 || viewSize.y <= 0)
+        {
+            return;
+        }
+
+        const Math::Vector2 uv(
+            (screenX - static_cast<float>(viewOrigin.x)) / static_cast<float>(viewSize.x),
+            (screenY - static_cast<float>(viewOrigin.y)) / static_cast<float>(viewSize.y));
+        if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f)
+        {
+            return;
+        }
+
+        auto& world = *WorldExecuteContext::Current();
+        const auto* camera    = world.TryGet<Camera::CameraComponent>(m_editorCamera);
+        const auto* transform = world.TryGet<Transform::WorldTransformMatrix>(m_editorCamera);
+        if (camera == nullptr || transform == nullptr)
+        {
+            return;
+        }
+
+        const Math::Matrix4X4& matrix = transform->m_worldMatrix;
+        const Math::Vector3 eye     = Math::Vector3(matrix[3]);
+        const Math::Vector3 right   = Math::Vector3(matrix[0]);
+        const Math::Vector3 up      = Math::Vector3(matrix[1]);
+        // Left-handed: Math::PerspectiveFov is perspectiveLH, so a view looks down +Z.
+        const Math::Vector3 forward = Math::Vector3(matrix[2]);
+
+        const float aspect  = static_cast<float>(viewSize.x) / static_cast<float>(viewSize.y);
+        const float tanHalf = std::tan(Math::Radians(camera->m_fov) * 0.5f);
+
+        Render::PickRequest request;
+        request.m_origin      = eye;
+        request.m_direction   = Math::Normalize(forward
+            + right * ((uv.x * 2.0f - 1.0f) * tanHalf * aspect)
+            + up * ((1.0f - uv.y * 2.0f) * tanHalf));
+        request.m_maxDistance = camera->m_clipEnd;
+
+        Render::PickingBus::Broadcast(&Render::PickingBus::Events::OnPickRequest, request);
     }
 }

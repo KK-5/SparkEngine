@@ -1,8 +1,9 @@
 // Tonemap.hlsl — final post-process pass. A full-screen triangle that samples the
 // linear-HDR SceneColor (R16G16B16A16_FLOAT, written by the lighting + skybox passes),
 // applies exposure -> tone curve -> display encoding, and writes the LDR swap chain.
-// This is the pivot from linear-HDR scene space to display-referred LDR; UIPass draws
-// on top afterwards (UI is authored in display space and must NOT be tonemapped).
+// This is the pivot from linear-HDR scene space to display-referred LDR; DebugDisplayPass
+// may overwrite the view rect afterwards with a viewport debug signal, and UIPass draws
+// on top (UI is authored in display space and must NOT be tonemapped).
 //
 // The chain is three ordered, independent stages: (1) exposure — a linear scale that
 // picks which slice of the HDR range the camera is sensitive to; (2) the tone curve —
@@ -21,10 +22,6 @@
 struct ScopeParameters
 {
     uint viewIndex;
-    uint showNormals;
-    uint showConfidence;
-    uint showGradient;
-    uint gradientBlockSize;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -32,13 +29,6 @@ struct ScopeParameters
 // Per-pass inputs (space2 = per-pass tier), declared by TonemapPass's Scope.
 Texture2D<float4> g_SceneColor    : register(t0, space2);
 Texture2D<float4> g_Bloom         : register(t1, space2);   // BloomPass's glow, half the render size
-Texture2D<float4> g_GBufferNormal : register(t2, space2);
-Texture2D<float>  g_SceneDepth    : register(t3, space2);
-// Denoiser history confidence per signal; declared only while the confidence view is up.
-Texture2D<float>  g_DiffConfidence : register(t4, space2);
-Texture2D<float>  g_SpecConfidence : register(t5, space2);
-// Filtered direct light gradient per probe block; declared only in the gradient view.
-Texture2D<float4> g_LightGradient : register(t6, space2);
 SamplerState      g_LinearSampler : register(s0, space2);
 
 cbuffer TonemapParams : register(b0, space2)
@@ -94,40 +84,6 @@ float4 PSMain(VSOutput input) : SV_Target0
     const ViewData view = GetView(g_Scope.viewIndex);
 
     int3 px = int3(int2(input.position.xy - view.viewRectMin.xy + view.inputViewRectMin.xy), 0);
-    [branch]
-    if (g_Scope.showNormals != 0)
-    {
-        // The GBuffer already encodes world-space shading normals into [0, 1].
-        // Reversed-Z clears to zero, where there is no surface normal to display.
-        const float3 normalColor = g_SceneDepth.Load(px) > 0.0 ? g_GBufferNormal.Load(px).rgb : 0.0;
-        return float4(normalColor, 1.0);
-    }
-
-    [branch]
-    if (g_Scope.showConfidence != 0)
-    {
-        // Inverted so the steady state is black: red distrusts diffuse history, green specular.
-        // OETF keeps a small drop visible instead of reading as near-black.
-        const float2 distrusted = 1.0 - float2(g_DiffConfidence.Load(px), g_SpecConfidence.Load(px));
-        return float4(OETF(float3(saturate(distrusted), 0.0)), 1.0);
-    }
-
-    [branch]
-    if (g_Scope.showGradient != 0)
-    {
-        // Relative gradient per lobe: red for specular, blue for diffuse.
-        const uint blockSize = max(g_Scope.gradientBlockSize, 1u);
-        uint gradientWidth;
-        uint gradientHeight;
-        g_LightGradient.GetDimensions(gradientWidth, gradientHeight);
-        const int2 localPixel = int2(input.position.xy - view.viewRectMin.xy);
-        const int2 probe = clamp(localPixel / int(blockSize), int2(0, 0),
-            int2(gradientWidth, gradientHeight) - 1);
-        const float4 gradient = max(g_LightGradient.Load(int3(probe, 0)), 0.0);
-        const float2 relative = gradient.xy / max(gradient.zw, 1e-6);
-        return float4(OETF(saturate(float3(relative.y, 0.0, relative.x))), 1.0);
-    }
-
     float3 hdr = g_SceneColor.Load(px).rgb * g_SceneWeight;
 
     // Uniform across the draw. Without bloom g_Bloom is not bound, so it must not be read.
