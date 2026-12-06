@@ -22,6 +22,6 @@ namespace Spark::Render
         float m_specularHistorySeconds = 0.5f;
         float m_fastHistoryFraction = 0.2f;
         float m_fastHistoryClampingSigmaScale = 2.0f;
-        int   m_historyFixFrames = 3;
+        int   m_historyFixFrames = 0;
     };
 }
