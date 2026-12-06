@@ -9,6 +9,7 @@
 #define SPARK_SCENE_BINDINGS_HLSL
 
 #include "LightData.hlsli"
+#include <Shaders/Lib/Sample/ReGIRParameters.hlsli>
 #include <Shaders/Lib/Shadow/ShadowViewData.hlsli>
 
 // The group's layout in SharedGroupLayouts.cpp must match these declarations.
@@ -21,6 +22,9 @@ StructuredBuffer<ShadowViewData> g_ShadowViews : register(t4, space0);
 // Indexed by a view's g_Views row: the shadow map a shadow view renders into. ShadowDepth.hlsl
 // reads it to pick its layer; rows of other views hold nothing meaningful.
 StructuredBuffer<uint> g_ViewShadowMaps : register(t7, space0);
+
+// This frame's world-space Onion layout and center.
+StructuredBuffer<ReGIRParameters> g_ReGIRParams : register(t8, space0);
 
 // The active skybox's baked environment. g_PrefilteredCube's mips are a ROUGHNESS axis
 // (mip n == roughness n/(mipCount-1)), not a detail chain — always sample it with an

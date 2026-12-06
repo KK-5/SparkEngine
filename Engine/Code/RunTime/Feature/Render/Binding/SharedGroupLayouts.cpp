@@ -30,6 +30,7 @@ namespace Spark::Render
             { SharedInput::Lights,         0 },
             { SharedInput::ShadowViews,    4 },
             { SharedInput::ViewShadowMaps, 7 },
+            { SharedInput::ReGIRParams,     8 },
         };
         constexpr SceneImageInput SceneImages[] = {
             { SharedInput::IrradianceCube,  RHI::ShaderInputImageType::ImageCube, 1 },

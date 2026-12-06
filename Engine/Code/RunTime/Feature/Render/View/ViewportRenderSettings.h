@@ -14,6 +14,7 @@ namespace Spark::Render
         //!< change, green how much of the probe is specular, blue the diffuse lobe's relative
         //!< change. All ratios, so the view needs no exposure.
         Gradient,
+        ReGIRCells, //!< The world-space Onion cell at each visible surface.
     };
 
     //! The viewport's requested settings in the world. CameraViewSystem copies them to its views.

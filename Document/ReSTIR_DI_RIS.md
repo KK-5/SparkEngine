@@ -1,10 +1,12 @@
-# ReSTIR DI 前置知识：重采样重要性采样（RIS）
+# ReSTIR DI
+
+## 前置知识
 
 RIS（Resampled Importance Sampling）先评估一组便宜的候选，再按权重抽出一个样本做完整评估。用在直接光照里，就是先估计几个灯光样本对当前着色点的重要性，再给选中的样本打一条阴影射线。最后用整组候选的权重校正这次光照估计。
 
 以下讨论一个着色点、一组从同一分布独立生成的候选、一个最终样本。对应 ReSTIR 原论文 §2.1 的基本 RIS，以及 §3.1 在同一着色点上的流式 RIS。 [ReSTIR 原论文 §2.1–3.1](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=3)
 
-## 1. 普通重要性采样
+### 1. 普通重要性采样
 
 设 $x$ 是一个灯光样本。以面光源为例，它包含灯的身份和灯面上的采样点。$f(x)$ 是该样本对当前着色点的完整贡献，包含发光、材质响应、几何项和可见性。直接光照是这些贡献在采样域 $\Omega$ 上的积分。
 
@@ -16,7 +18,7 @@ $$
 
 按灯的功率抽样很方便，但灯的功率无法反映每个着色点的材质、距离和入射方向。比如一盏很亮的灯刚好偏离当前像素的镜面高光，实际贡献仍然很小。RIS 在源分布给出的候选里再抽一次，这时可以把当前着色点的信息用进来。 [ReSTIR 原论文 §2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=3)
 
-## 2. 候选生成、重采样和最终权重
+### 2. 候选生成、重采样和最终权重
 
 | 符号 | 含义 |
 | --- | --- |
@@ -38,7 +40,7 @@ $$
 
 候选权重里的 $1/p(x_i)$ 补偿候选的出现频率。目标评分相同的两个候选中，更容易被源分布抽到的那个，每次出现时的权重更小。$w_i$ 是单个候选的重采样权重，$w_i/S$ 是给定候选组时选中它的概率，$W$ 则是最终光照的乘数。候选数量有限时，$Y$ 的分布通常只是归一化目标分布的近似，$W$ 用本组的权重和完成校正。 [ReSTIR 原论文式 (5)–(6)](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=3)
 
-## 3. 两盏灯的手算例子
+### 3. 两盏灯的手算例子
 
 简化为两盏离散光源，每次生成候选时，抽到 A、B 的概率各为 $1/2$。目标评分使用未遮挡贡献。A 被遮挡，B 可见，所以真实光照是 $0+9=9$。
 
@@ -54,7 +56,7 @@ $$
 
 固定这组候选，反复重抽时的平均值是 $0.1\times0+0.9\times10=9$。如果两个候选都是 B，两个槽位各占 $50\%$，选中的灯一定是 B，此时 $S=36$，估计值是 $18$。如果两个候选都是 A，估计值就是 $0$。这三类候选组出现的概率分别是 $1/2$、$1/4$ 和 $1/4$，对候选组也取平均，结果仍然是 $9$。
 
-## 4. 为什么这个估计是无偏的
+### 4. 为什么这个估计是无偏的
 
 先固定候选组，只对最后一次重采样取平均。对于每个权重为正的候选，用它的抽中概率乘以抽中后的输出，再相加。
 
@@ -77,23 +79,23 @@ $$
 
 [Talbot 等人的 RIS 论文 §4](https://diglib.eg.org/server/api/core/bitstreams/0205c190-16aa-4f85-a26f-c7b3220683b9/content#page=3)
 
-## 5. 直接光照的成本和方差
+### 5. 直接光照的成本和方差
 
 RIS 的收益取决于候选评分和完整评估之间有多大的成本差，以及评分能多好地预测真实贡献。用未遮挡贡献做评分时，可以让很多候选先经过发光、材质和几何项的评估，最后只对一个样本查询可见性。对同样一次可见性查询的预算，好的评分能让射线更常花在贡献较大的样本上。
 
 很亮但经常被挡住的灯可能取得很高的评分，然后在最终评估时贡献零。这会留下噪声。增加候选数能让选择更接近归一化后的目标分布，效果仍取决于目标函数和真实贡献有多接近。 [ReSTIR 原论文 §3.1](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=5) · [RTXDI 目标函数说明](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/NoiseAndBias.md#target-pdf)
 
-## 6. 加权蓄水池采样
+### 6. 加权蓄水池采样
 
 加权蓄水池采样（Weighted Reservoir Sampling，WRS）让 RIS 可以一边生成候选，一边抽样。以论文中只保留一个样本的版本为例，给定同一组候选及其权重，处理完后，每个候选被留下的概率恰好等于先存下整组候选、再按权重抽一次的概率。RIS 提供候选权重 $w_i=\hat p(x_i)/p(x_i)$，蓄水池按这些权重执行抽样。 [ReSTIR 原论文 §2.2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=4)
 
-### 6.1 每来一个候选，怎么更新
+#### 6.1 每来一个候选，怎么更新
 
 蓄水池初始为空，累计权重 $S=0$。每收到一个权重为 $w$ 的候选 $x$，先把 $w$ 加进 $S$。若 $S>0$，以 $w/S$ 的概率令当前样本 $Y\leftarrow x$，其余情况下保留当前样本。具体做法是抽一个均匀随机数 $u\in[0,1)$，在 $u<w/S$ 时替换。
 
 第一个正权重候选到达时，$S=w$，它一定会入选。权重为零的候选不会被选中。**替换样本只改 $Y$，之前输入的权重依然留在 $S$ 里。** 当前样本代表整组已处理的候选，因此新候选的替换概率取决于前面所有候选的累计权重。 [ReSTIR 原论文算法 2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=4)
 
-### 6.2 三个候选的手算例子
+#### 6.2 三个候选的手算例子
 
 设 A、B、C 依次到达，权重分别是 $2$、$3$、$5$。
 
@@ -103,7 +105,7 @@ RIS 的收益取决于候选评分和完整评估之间有多大的成本差，�
 
 最后 A、B、C 的入选概率分别为 $2/10$、$3/10$、$5/10$。每次运行只留下一个样本，这些概率描述的是固定候选序列、多次独立运行时各样本的出现频率。
 
-### 6.3 为什么留存概率等于权重占比
+#### 6.3 为什么留存概率等于权重占比
 
 假设处理完前 $k$ 个候选时，总权重为 $S_{\mathrm{old}}>0$，旧候选 $i$ 留在池里的概率为 $w_i/S_{\mathrm{old}}$。现在加入权重为 $w$ 的候选，得到新的总权重 $S_{\mathrm{new}}=S_{\mathrm{old}}+w$。旧候选 $i$ 在本轮结束后仍留在池里，需要它原本就在池里，并且这轮随机更新保留了旧样本。
 
@@ -119,7 +121,7 @@ $$
 
 这次更新把所有旧候选的留存概率乘以同一个比例 $S_{\mathrm{old}}/S_{\mathrm{new}}$。新候选得到 $w/S_{\mathrm{new}}$ 的概率。第一个正权重候选已经满足这条规则，以后每次更新都保持它，所以处理完整组后，每个候选 $i$ 的入选概率就是 $w_i/\sum_j w_j$。 [ReSTIR 原论文式 (8)–(10)](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=4)
 
-### 6.4 流式 RIS 和时空复用
+#### 6.4 流式 RIS 和时空复用
 
 流式 RIS 每生成一个候选，就计算 $w_i=\hat p(x_i)/p(x_i)$ 并立即更新蓄水池。一个像素只需保存当前样本 $Y$、累计权重 $S$ 和已处理的候选数 $M$。处理完全部候选后，若 $S>0$，用 $W=S/(M\,\hat p(Y))$ 得到最终贡献权重，并输出 $f(Y)W$。若 $S=0$，本组贡献为零。候选处理时间是 $O(M)$，为这次抽样保存的状态是 $O(1)$。原论文算法 1 写出批量 RIS，算法 2 给出蓄水池更新，算法 3 将两者接成流式 RIS。 [ReSTIR 原论文算法 1–3](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=3)
 
@@ -133,11 +135,11 @@ $$
 
 这个概率与把两组候选合在一起按原权重抽样一致。ReSTIR 时空复用利用了这种性质，从邻近像素或上一帧读取 reservoir。不同着色点的目标函数 $\hat p$ 会变，因此跨像素或跨帧使用样本时，还要根据当前着色点重新评估目标函数并调整权重。 [ReSTIR 原论文 §3.2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=5)
 
-## 7. 用 reservoir 做时域和空间复用
+### 7. 用 reservoir 做时域和空间复用
 
 当前像素先用流式 RIS 生成自己的初始 reservoir。**时域复用**用运动向量把当前像素重投影到上一帧，从有效的对应像素读取历史 reservoir。**空间复用**从当前帧的邻近像素读取 reservoir。每个来源都可以用一个代表样本 $Y$ 和它代表的候选组信息参与当前像素的重采样。原论文算法 5 先做时域复用，再做空间复用，最后着色。 [ReSTIR 原论文 §3.2、算法 5](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6)
 
-### 7.1 在当前着色点重新给样本打分
+#### 7.1 在当前着色点重新给样本打分
 
 如果来源和当前像素使用同一个目标函数，直接用各组的累计权重 $S$ 合并即可。跨像素或跨帧时，法线、材质、观察方向和光源相对位置都可能变化。要把来源 reservoir 的代表样本 $Y$ 放到当前像素重新求值，并用新旧目标评分的比值调整这组样本的合并权重。
 
@@ -149,7 +151,7 @@ $$
 
 例如，邻居的权重和 $S_{\mathrm{src}}=100$，它的代表样本在邻居处得分为 $4$，到当前像素得分为 $1$，这个邻居就以 $100\times1/4=25$ 的权重参与合并。当前像素自己的初始 reservoir 已经按 $\hat p_{\mathrm{cur}}$ 生成，所以它的评分比值为 $1$，直接用自己的 $S$。 [ReSTIR 原论文 §3.2](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=5)
 
-### 7.2 从保存的 Y、M、W 计算合并权重
+#### 7.2 从保存的 Y、M、W 计算合并权重
 
 原论文跨像素或跨帧保存的是代表样本 $Y$、它代表的候选数 $M$，以及最终贡献权重 $W$。由流式 RIS 的定义 $W_{\mathrm{src}}=S_{\mathrm{src}}/(M_{\mathrm{src}}\hat p_{\mathrm{src}}(Y))$，合并时可以直接写成
 
@@ -161,7 +163,7 @@ $$
 
 原论文算法 4 的基本合并用 $W_{\mathrm{out}}=S_{\mathrm{out}}/(M_{\mathrm{out}}\hat p_{\mathrm{cur}}(Y_{\mathrm{out}}))$ 得到输出权重。最终采用当前像素的着色和可见性，计算 $f_{\mathrm{cur}}(Y_{\mathrm{out}})W_{\mathrm{out}}$。论文 §4 进一步讨论跨表面复用的偏差与校正。 [ReSTIR 原论文算法 4–5、§4](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6)
 
-## 8. 一帧内的 ReSTIR DI 流程
+### 8. 一帧内的 ReSTIR DI 流程
 
 把 ReSTIR DI 分成初始 RIS、时域复用、空间复用和最终着色四个阶段。以下方案把可见性查询放在最终着色，复用阶段采用 RTXDI 的 `BASIC` 思路。每个阶段都为下一阶段提供一份明确的结果，便于单独验证。 [RTXDI 集成文档](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#7-perform-light-sampling-and-resampling) · [RTXDI 偏差校正文档](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/NoiseAndBias.md#spatiotemporal-reuse-bias)
 
@@ -177,7 +179,9 @@ flowchart TD
     S --> N["保存最终 reservoir，供下一帧复用"]
 ```
 
-### 8.1 初始 RIS
+#### 8.1 初始 RIS
+
+SparkEngine 先实现并独立验证 [ReGIR 候选生成方案](#1-regir-候选生成方案)，再将它接入这里的像素级初始 RIS。
 
 从当前像素的表面数据得到着色位置、法线、观察方向和材质。从容易抽样的光源分布生成 $M_0$ 个候选，对每个候选依次执行：
 
@@ -187,7 +191,7 @@ flowchart TD
 
 结束后输出初始 reservoir $(Y,M,W)$，其中 $W=S/(M\hat p_{\mathrm{cur}}(Y))$。$S$ 是本轮抽样的累计权重，结束时可以折算进 $W$。整组权重为零时，输出空 reservoir。 [ReSTIR 原论文算法 3](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=5)
 
-### 8.2 时域复用
+#### 8.2 时域复用
 
 用运动向量把当前着色点重投影到上一帧，再结合前后帧的深度、法线等信息判断能否读取对应位置的历史 reservoir。重投影落在上一帧画面外、当前表面刚显露出来，或者历史灯光样本已经失效时，就使用当前像素的初始 reservoir。动态光源还需要跨帧对应关系，使历史光源身份和采样参数能在本帧重建出有效样本。 [RTXDI 时域复用](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/ShaderAPI.md#rtxdi_ditemporalresampling) · [RTXDI 光源索引映射](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#1-allocate-resources-once)
 
@@ -200,7 +204,7 @@ $$
 
 $M_r^{\mathrm{eff}}$ 是本轮允许该来源代表的有效候选数，时域历史的上限通过它限制旧样本的影响。抽出新的代表并完成归一化，得到当前像素的时域 reservoir。 [ReSTIR 原论文算法 4](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6) · [原论文 §5 的历史加权](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=10)
 
-### 8.3 空间复用
+#### 8.3 空间复用
 
 从当前帧中心像素周围挑选邻居，结合深度、法线等条件筛选几何上相近的表面。取中心和这些邻居的时域 reservoir，在中心表面给每个代表样本重新打分，再执行相同的合并规则。
 
@@ -208,7 +212,7 @@ $M_r^{\mathrm{eff}}$ 是本轮允许该来源代表的有效候选数，时域�
 
 时域和空间合并都分成两个动作。**选择代表之前**，把各来源的代表 $Y_r$ 放到当前表面求值，用合并权重抽出本轮的 $Y$。**确定代表之后**，采用 `BASIC` 时，将同一个最终样本 $Y$ 放回各参与合并的来源表面求目标评分，用这些评分归一化本轮的输出权重 $W$。输出还包括新的 $Y$ 和累计的有效候选数 $M$，供下一轮继续合并。 [RTXDI 偏差校正文档](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/NoiseAndBias.md#spatiotemporal-reuse-bias)
 
-### 8.4 最终着色和历史
+#### 8.4 最终着色和历史
 
 在当前帧重建最终 reservoir 的灯光样本 $Y$，从当前着色点向它查询可见性。再用当前表面的材质、几何和发光数据得到 RGB 贡献，并乘最终权重：
 
@@ -219,8 +223,57 @@ $$
 
 被遮挡时 $V_{\mathrm{cur}}(Y)=0$，本次直接光贡献为零。直接光照交给降噪，最终 reservoir 留给下一帧的时域复用。原论文还讨论了在复用之前查可见性并丢弃遮挡样本的变体，它改变了来源能够产生哪些样本。 [RTXDI 最终着色与降噪](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#8-shade) · [ReSTIR 原论文的可见性复用](https://cs.dartmouth.edu/~wjarosz/publications/bitterli20spatiotemporal-small.pdf#page=6)
 
-### 8.5 分阶段验证
+#### 8.5 分阶段验证
 
 1. **只启用初始 RIS。** 关闭降噪，用积累后的线性 HDR 均值与同场景的直接光参考对比，检查源 PDF、目标评分和最终权重。
 2. **加入时域复用。** 检查相机移动、表面刚显露和灯光变化时的历史选取与回退。
 3. **加入空间复用。** 在墙角、阴影边界和几何交界处检查稳定的亮度偏差，同时观察噪声与 GPU 耗时，再评估降噪后的结果。
+
+## 实现
+
+### 1. ReGIR 候选生成方案
+
+ReGIR 接替临时的 `LightWeightTree` 候选生成路径，采用 RTXDI 的 `Onion` 布局。ReGIR 按格子内的预期贡献重采样，让不同位置的着色点从各自的候选分布抽灯。实现与验证使用同一个固定版本的 RTXDI，分别对照层组生成、格子查询、体积评分、填槽和格外回退。 [RTXDI ReGIR 集成说明](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#world-space-sampling-and-regir)
+
+帧内顺序为 `SceneLights 更新 → 局部灯准备 → ReGIR 填槽 → 直接光验证`。格子划分可以单独完成并验收。候选生成通过直接光验证后，再接前置知识中的 [§8.1 初始 RIS](#81-初始-ris)，随后实现时域和空间复用。 [SparkEngine 帧管线](../Engine/Code/RunTime/Feature/Render/RenderSystem.cpp#L264)
+
+#### 1.1 第一笔提交验证 Onion 格子划分
+
+`ReGIRSystem` 放在 `Engine/Code/RunTime/Feature/Render/ReGIR/`，与 `Render/Geometry/`、`Render/Material/` 同层。`RenderSystem` 持有它并驱动生命周期。`Init()` 生成 Onion 布局并创建上传缓冲。`Update()` 在主视图更新后读取相机世界位置，将当帧参数写入自己管理的 `StagingBuffer`，并用 `ReGIRParameterBufferTag` 标记当帧缓冲。 [现有渲染系统更新顺序](../Engine/Code/RunTime/Feature/Render/RenderSystem.cpp#L434)
+
+`SceneBindingSystem` 每帧按 Tag 找到当帧缓冲，为它登记 `ShaderBufferUsage`，指定只读结构化视图、Scene 共享组和输入名。`g_ReGIRParams : register(t8, space0)` 在 `SceneBindings.hlsli` 和 `SharedGroupLayouts` 中同步声明。调试视图和后续建表 pass 通过 `ImportShared`、`ReadBuffer` 声明读取，Render Graph 根据资源的 `ShaderBufferUsage` 完成绑定。 [Scene 共享组布局](../Engine/Code/RunTime/Feature/Render/Binding/SharedGroupLayouts.cpp#L29) · [Render Graph 解析共享缓冲](../Engine/Code/RunTime/Feature/Render/RenderGraph/RenderGraphCompiler.cpp#L1262)
+
+以主相机的世界位置为中心。最内侧是一个球形格子，外部同心球壳再按仰角和方位角切分。近处的格子小，外层的格子大。CPU 按 RTXDI 生成层组、纬度环、各层偏移和格子总数，随帧上传中心和尺度。GPU 提供两项查询。
+
+- **世界位置 → 格子索引。** 用到中心的距离、仰角和方位角定位球壳、纬度环和格子。覆盖范围外返回无效索引。
+- **格子索引 → 代表体积。** 输出格子的中心和代表半径，后续填槽用这个体积给灯打分。
+
+用 G-buffer 中的表面位置查格，按格子 ID 上色。先固定相机、关闭查格抖动，核对中心格、南北半球、方位角接缝、壳层边界和覆盖范围外，并检查格子中心反查得到的索引。无灯场景即可验收。填槽阶段再配套启用 RTXDI 的查格抖动和评分半径扩张。 [RTXDI CPU 布局生成](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Source/ReGIR.cpp#L62-L115) · [RTXDI Onion 双向查询](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/ReGIR/ReGIRSampling.hlsli#L54-L193)
+
+#### 1.2 用解析局部灯填充采样槽
+
+从 `SceneLights` 准备一份紧凑的有效灯槽列表，首批覆盖点光、聚光和矩形灯。均匀选灯按有效条目数计算概率。方向光使用独立来源。体积评分参考 RTXDI Full Sample，点光用体积平均距离估计衰减，聚光加光锥相交检查，矩形灯用近似立体角并检查发光面朝向。只有整个接收体积都超出 SparkEngine 的 `range` 时，才因范围限制将评分置零。正式计算贡献时，仍按当前着色点求值。 [现有灯槽定义](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBinding.h#L48) · [SparkEngine 范围衰减](../Engine/Asset/Shaders/Lib/LightRadiance.hlsli#L19) · [RTXDI 点光体积评分](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/PolymorphicLight.hlsli#L235-L248) · [RTXDI 矩形灯体积评分](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/PolymorphicLight.hlsli#L499-L511)
+
+每个格子分配固定数量的采样槽。每个 compute 线程为一个槽从局部灯源分布 $q$ 抽 $M$ 次，按体积目标评分 $\hat p_{\mathrm{cell}}(l)$ 做一轮流式 RIS。槽写入获选灯槽 $Y$ 和归一化权重 $W$。
+
+$$
+S=\sum_{i=1}^{M}\frac{\hat p_{\mathrm{cell}}(l_i)}{q(l_i)},
+\qquad
+W=\frac{S}{M\,\hat p_{\mathrm{cell}}(Y)}.
+$$
+
+整组权重为零时写空槽。先用 RTXDI 的 `Uniform` 模式核对权重，再接 `Power_RIS`。`Power_RIS` 复用现有的逐灯功率估算，构建局部灯预采样分布。每个预采样条目保存实际选灯概率或其倒数。Render Graph 声明建表写入和着色读取，当帧消费者使用当帧的灯槽数据。 [RTXDI 填槽与权重](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/LightSampling/PresamplingFunctions.hlsli#L150-L226) · [现有解析灯功率估算](../Engine/Asset/Shaders/Lighting/LightWeightTree.hlsl#L23)
+
+#### 1.3 用单样本直接光验收
+
+在 `DirectLightingPass` 加可切换的验证路径。从世界位置查格，等概率抽一个槽，再用 `SampleSelectedLight` 在获选灯上生成具体样本。若灯内条件 PDF 为 $p_{\mathrm{shape}}$，估计量为 $W\,f/p_{\mathrm{shape}}$，其中 $f$ 是含可见性的当前表面 RGB 贡献，评估时使用与条件 PDF 一致的测度。格内抽到空槽时贡献为零。查格落到覆盖范围外时，按配置从同一个局部灯池执行均匀选灯或使用 `Power_RIS` 的预采样条目。 [SparkEngine 灯内采样](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L329) · [RTXDI 查格、取槽与格外回退](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L136-L264)
+
+| 场景 | 检查项 |
+| --- | --- |
+| 单灯、两盏不同功率的灯 | 单灯在体积评分为正时选灯权重为 1。两灯用固定候选与随机数核对入选结果和 $W$。 |
+| 多房间、局部密集灯 | 固定相机和灯集合，用同一局部灯池的高样本数均匀采样作为直接光参考，在降噪、TAA 和色调映射前核对线性 HDR 累积均值。另用相同着色样本预算比较有贡献候选的比例与噪声，并记录建表 GPU 耗时。 |
+| 相机跨格或跨覆盖边界，灯移动或删除 | 检查格子切换、格外回退、空槽和灯槽有效性，观察有无持续的亮度跳变。 |
+
+#### 1.4 接入静态发光三角形
+
+解析灯通过验证后，将静态发光网格纳入同一个 ReGIR 里程碑。SparkEngine 当前用一个灯槽表示整张发光网格，选灯后再均匀选三角形。按 RTXDI Full Sample 的候选粒度，准备每个发光三角形的世界空间顶点、面积和平均辐亮度，保留回到原网格及三角形的索引。带发光纹理时，使用三角形上的平均辐亮度做候选评分，最终在选中的点上求实际发光。三角形条目使用同一套填槽与查询流程。 [SparkEngine 发光网格登记](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L311) · [RTXDI 发光三角形准备](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#mesh-light-processing)

@@ -9,7 +9,7 @@ namespace Spark::Render
 
     //! Presents the viewport's debug signal when the viewport asks for one instead of the
     //! tonemapped image: GBuffer normals, the denoiser's history confidence, or the direct
-    //! light's relative gradient, per ViewportRenderMode.
+    //! light's relative gradient, or the ReGIR cells, per ViewportRenderMode.
     //!
     //! It is an overlay on TonemapPass, not an alternative to it: the tonemap always runs and
     //! is the one that imports the swap chain, so a frame always has a correct image even

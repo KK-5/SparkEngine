@@ -34,6 +34,7 @@
 #include <Binding/View/ViewBinding.h>
 #include <Pass/ComputePass.h>
 #include <Pass/CopyPass.h>
+#include <ReGIR/ReGIRParameters.h>
 #include <RenderGraph/PassScopes.h>
 #include <Resource/AssetManagerInterface.h>
 #include <Resource/Shader/ShaderAsset.h>
@@ -585,6 +586,14 @@ namespace Spark::Render
         if (!world || !rhiCtx || m_values == RHI::NullHandle)
         {
             return;
+        }
+
+        const auto reGIRParameters = FindReadyResource<ReGIRParameterBufferTag>(*rhiCtx);
+        if (reGIRParameters != RHI::NullHandle)
+        {
+            const auto view = RHI::BufferViewDescriptor::CreateStructured(0, 1, sizeof(ReGIRParameters));
+            rhiCtx->AddOrReplace<ShaderBufferUsage>(reGIRParameters, ShaderBufferUsage{
+                ShaderInputBinding{ kSceneSpaceId, RHI::InputName(SharedInput::ReGIRParams), 0 }, view });
         }
 
         PackShadowViews(*world, *rhiCtx);

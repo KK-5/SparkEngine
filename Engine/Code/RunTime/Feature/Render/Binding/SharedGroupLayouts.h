@@ -20,6 +20,7 @@ namespace Spark::Render
         inline constexpr const char* LightSlotCount    = "g_LightSlotCount";
         inline constexpr const char* ShadowViews       = "g_ShadowViews";
         inline constexpr const char* ViewShadowMaps    = "g_ViewShadowMaps";
+        inline constexpr const char* ReGIRParams       = "g_ReGIRParams";
         inline constexpr const char* ShadowTexelSize   = "g_ShadowMapTexelSize";
         inline constexpr const char* IrradianceCube    = "g_IrradianceCube";
         inline constexpr const char* PrefilteredCube   = "g_PrefilteredCube";

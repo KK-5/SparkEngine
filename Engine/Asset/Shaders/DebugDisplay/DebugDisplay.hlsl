@@ -1,8 +1,7 @@
 // DebugDisplay.hlsl — the viewport's debug signals, presented over the tonemapped image.
-// A full-screen triangle that shows one of three measurements of the frame: the GBuffer's
-// world-space normals, the denoiser's history confidence, or the direct light's relative
-// gradient. DebugDisplayPass draws it after TonemapPass, so it overwrites the tonemapped
-// swap chain inside the view rect, and only runs at all while one of them is asked for.
+// A full-screen triangle showing GBuffer normals, denoiser history confidence,
+// the direct light gradient, or ReGIR cells. DebugDisplayPass draws it after
+// TonemapPass and overwrites the tonemapped image inside the view rect.
 //
 // Nothing here is tonemapped: these are measurements of the frame, not an image of it. The
 // pass therefore binds no exposure, no look and no glow, and each mode only carries a display
@@ -12,6 +11,8 @@
 // that mode's inputs, so the branches below keep an unbound texture unread.
 
 #include <Shaders/ViewBindings.hlsli>   // space1: the view rect
+#include <Shaders/Lib/Sample/ReGIROnion.hlsli>
+#include <Shaders/Lib/Sample/SobolBurley.hlsli>
 
 struct ScopeParameters
 {
@@ -20,6 +21,8 @@ struct ScopeParameters
     uint showConfidence;
     uint showGradient;
     uint gradientBlockSize;
+    uint showReGIR;
+    uint reGIRViewIndex;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -57,9 +60,48 @@ float3 OETF(float3 linearColor)
     return pow(linearColor, 1.0 / 2.2);
 }
 
+float3 ShowReGIRCell(float2 viewUV)
+{
+    const ViewData mainView = GetView(g_Scope.reGIRViewIndex);
+    const int2 extent = int2(mainView.viewSizeAndInvSize.xy);
+    const int2 localPixel = clamp(int2(viewUV * float2(extent)), int2(0, 0), extent - 1);
+    const int2 pixel = int2(mainView.viewRectMin.xy) + localPixel;
+    const float depth = g_SceneDepth.Load(int3(pixel, 0));
+    if (depth <= 0.0)
+    {
+        return 0.0;
+    }
+
+    const float3 worldPosition = SvPositionToWorld(mainView, float4(float2(pixel) + 0.5, depth, 1.0));
+    const int cellIndex = ReGIRWorldToCell(worldPosition);
+    float3 center;
+    float radius;
+    if (!ReGIRGetCellVolume(cellIndex, center, radius))
+    {
+        return float3(0.16, 0.16, 0.16); // Outside the Onion's coverage.
+    }
+
+    if (ReGIRWorldToCell(center) != cellIndex)
+    {
+        return float3(1.0, 0.0, 1.0); // The two mappings disagree.
+    }
+
+    const uint hash = SobolBurleyHash(uint(cellIndex));
+    const float3 color = 0.25 + 0.75 * float3(hash & 255u, (hash >> 8u) & 255u, (hash >> 16u) & 255u) / 255.0;
+    const float distanceToCenter = saturate(length(worldPosition - center) / radius);
+    return color * lerp(1.0, 0.45, distanceToCenter);
+}
+
 float4 PSMain(VSOutput input) : SV_Target0
 {
     const ViewData view = GetView(g_Scope.viewIndex);
+
+    [branch]
+    if (g_Scope.showReGIR != 0)
+    {
+        const float2 viewUV = (input.position.xy - view.viewRectMin.xy) * view.viewSizeAndInvSize.zw;
+        return float4(ShowReGIRCell(viewUV), 1.0);
+    }
 
     int3 px = int3(int2(input.position.xy - view.viewRectMin.xy + view.inputViewRectMin.xy), 0);
     [branch]

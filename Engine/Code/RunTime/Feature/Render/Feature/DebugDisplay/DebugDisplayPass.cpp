@@ -8,6 +8,7 @@
 #include <Pass/RenderPass.h>
 
 #include <Binding/View/ViewBinding.h>
+#include <ReGIR/ReGIRParameters.h>
 #include <View/MainView.h>
 #include <View/ViewTags.h>
 #include <View/ViewportRenderSettings.h>
@@ -75,6 +76,15 @@ namespace Spark::Render
                     return;
                 }
 
+                const bool showReGIR = mode == ViewportRenderMode::ReGIRCells;
+                const RHI::AttachmentId reGIRParameters("ReGIRParameters");
+                const auto* reGIRView = showReGIR
+                    ? FindFirstViewComponent<MainViewTag, ViewIndex>(rhiContext) : nullptr;
+                if (showReGIR && (!reGIRView || !p.ImportShared<ReGIRParameterBufferTag>(reGIRParameters)))
+                {
+                    return;
+                }
+
                 p.ImportShared<ViewBufferTag>(RHI::AttachmentId("Views"));
                 // The same swap chain TonemapPass imported; a name may be imported again for the
                 // same resource, so the import itself is order-free. The write is not: see the
@@ -105,9 +115,17 @@ namespace Spark::Render
                 s.Constant(RHI::InputName("showConfidence"), showConfidence ? 1u : 0u);
                 s.Constant(RHI::InputName("showGradient"), showGradient ? 1u : 0u);
                 s.Constant(RHI::InputName("gradientBlockSize"), LightHistoryConfidence::kProbeBlockSize);
+                s.Constant(RHI::InputName("showReGIR"), showReGIR ? 1u : 0u);
+                s.Constant(RHI::InputName("reGIRViewIndex"), reGIRView ? reGIRView->m_index : 0u);
                 // Only the signal being presented: the shader reads no input this Scope leaves
                 // unbound, and the others' resources need not exist this frame.
-                if (showNormals)
+                if (showReGIR)
+                {
+                    s.ReadBuffer(reGIRParameters);
+                    s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
+                        .Bind(RHI::InputName("g_SceneDepth"));
+                }
+                else if (showNormals)
                 {
                     s.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
                     s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)

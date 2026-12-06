@@ -350,6 +350,7 @@ namespace Spark::Render
         m_materialBindingSystem.Init(rhiCtxForInit);
         m_meshGeometrySystem.Init(rhiCtxForInit);
         m_geometryBindingSystem.Init(rhiCtxForInit);
+        m_reGIRSystem.Init(*Service<RHI::RHIInterface>::Get()->GetDevice());
         m_instanceBindingSystem.Init(rhiCtxForInit);
         m_rayTracingSceneSystem.Init(rhiCtxForInit);
         m_rayTracingBindingSystem.Init(rhiCtxForInit);
@@ -397,6 +398,7 @@ namespace Spark::Render
         m_geometryBindingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
         m_materialBindingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
         m_sceneBindingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
+        m_reGIRSystem.Shutdown();
         m_sceneTextureSystem.Shutdown();
         m_viewBindingSystem.Shutdown(*RHI::RHIExecuteContext::Current());
         m_shadowViewSystem.Shutdown(*RHI::RHIExecuteContext::Current());
@@ -448,6 +450,7 @@ namespace Spark::Render
         // geometry, and the instance stores the geometry slot.
         m_meshGeometrySystem.Update();
         m_geometryBindingSystem.Update();
+        m_reGIRSystem.Update(rhiCtx);
         // Publish mesh light slots before InstanceBindingSystem encodes their IDs.
         m_sceneBindingSystem.Update(time);
         // Last frame's draw preparation goes, before the encoding writes this frame's.

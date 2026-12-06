@@ -27,6 +27,7 @@
 #include "DrawList/DrawGroupSystem.h"
 #include "DrawList/DrawListCullingSystem.h"
 #include "Geometry/MeshGeometrySystem.h"
+#include "ReGIR/ReGIRSystem.h"
 #include "RayTracing/RayTracingSceneSystem.h"
 #include "Picking/PickingSystem.h"
 #include "Scene/SceneTextureSystem.h"
@@ -91,6 +92,7 @@ namespace Spark::Render
         MaterialBindingSystem m_materialBindingSystem;
         MeshGeometrySystem    m_meshGeometrySystem;
         GeometryBindingSystem m_geometryBindingSystem;
+        ReGIRSystem           m_reGIRSystem;
         InstanceBindingSystem m_instanceBindingSystem;
         RayTracingSceneSystem m_rayTracingSceneSystem;
         RayTracingBindingSystem m_rayTracingBindingSystem;

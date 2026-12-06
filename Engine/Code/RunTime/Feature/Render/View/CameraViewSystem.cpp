@@ -290,8 +290,9 @@ namespace Spark::Render
             {
                 ViewTemporalAA validated = ValidateTemporalAA(*taa);
                 validated.m_resetColorHistory = lightingSourceChanged;
-                // Normals presents the GBuffer directly and needs a stable raster sample grid.
-                if (viewportSettings.m_mode != ViewportRenderMode::Normals)
+                // Surface debug views need a stable raster sample grid.
+                if (viewportSettings.m_mode != ViewportRenderMode::Normals
+                    && viewportSettings.m_mode != ViewportRenderMode::ReGIRCells)
                 {
                     view.m_jitter = TemporalJitter(time.m_frameNumber, validated.m_jitterSamples, renderSize);
                 }
