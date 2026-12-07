@@ -104,7 +104,9 @@ namespace Spark::Render
         }
 
         memcpy(allocation.m_data, &m_parameters, sizeof(m_parameters));
-        context.Add<ReGIRParameterBufferTag>(m_parameterBuffer.GetResource());
+        const auto resource = m_parameterBuffer.GetResource();
+        context.AddOrReplace<ReGIRCellCount>(resource, ReGIRCellCount{ m_parameters.m_cellCount });
+        context.Add<ReGIRParameterBufferTag>(resource);
     }
 
     void ReGIRSystem::Shutdown()

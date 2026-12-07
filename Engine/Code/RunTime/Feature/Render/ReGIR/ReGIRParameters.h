@@ -14,6 +14,12 @@ namespace Spark::Render
     //! The staging buffer containing this frame's ReGIR parameters.
     struct ReGIRParameterBufferTag {};
 
+    //! CPU-side dispatch count on the tagged parameter buffer.
+    struct ReGIRCellCount
+    {
+        uint32_t m_count = 0;
+    };
+
     struct ReGIROnionLayerGroup
     {
         float    m_innerRadius;

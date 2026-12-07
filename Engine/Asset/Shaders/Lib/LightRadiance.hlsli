@@ -16,11 +16,15 @@ float3 DirectionToLight(AnalyticLightData light, float3 worldPos)
 
 // The engine's finite-range window. Rect lights use their center distance too;
 // their geometric distance falloff is accounted for by the area integral/PDF.
-float EvaluateLightRangeWindow(AnalyticLightData light, float3 worldPos)
+float EvaluateLightRangeWindow(float t)
 {
-    const float t = length(light.position - worldPos) * light.invRange;
     const float window = saturate(1.0 - t * t * t * t);
     return window * window;
+}
+
+float EvaluateLightRangeWindow(AnalyticLightData light, float3 worldPos)
+{
+    return EvaluateLightRangeWindow(length(light.position - worldPos) * light.invRange);
 }
 
 float SpotConeCosineWidth(AnalyticLightData light)

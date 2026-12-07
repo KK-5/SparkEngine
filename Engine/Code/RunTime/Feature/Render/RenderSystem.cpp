@@ -40,6 +40,7 @@
 #include <Feature/Lighting/DirectLightingPass.h>
 #include <Feature/Lighting/LightHistoryGradientPass.h>
 #include <Feature/Lighting/LightWeightTreePass.h>
+#include <Feature/Lighting/ReGIRBuildPass.h>
 #include <Feature/Lighting/IndirectDiffusePass.h>
 #include <Feature/Lighting/ReflectionsPass.h>
 #include <Feature/Shadow/ShadowPass.h>
@@ -265,6 +266,7 @@ namespace Spark::Render
         // composition. Shadow maps above remain available
         // to forward translucency; opaque visibility uses the TLAS instead.
         LightWeightTreePass::SetUp(passContext);
+        ReGIRBuildPass::SetUp(passContext);
         DirectLightingPass::SetUp(passContext);
         LightHistoryGradientPass::SetUp(passContext);
         auto& rhi = *Service<RHI::RHIInterface>::Get();
