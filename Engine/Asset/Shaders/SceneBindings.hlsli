@@ -26,6 +26,9 @@ StructuredBuffer<uint> g_ViewShadowMaps : register(t7, space0);
 // This frame's world-space Onion layout and center.
 StructuredBuffer<ReGIRParameters> g_ReGIRParams : register(t8, space0);
 
+// One original g_Lights slot per active local analytic light.
+StructuredBuffer<uint> g_ActiveLocalLightSlots : register(t9, space0);
+
 // The active skybox's baked environment. g_PrefilteredCube's mips are a ROUGHNESS axis
 // (mip n == roughness n/(mipCount-1)), not a detail chain — always sample it with an
 // explicit LOD.
@@ -64,6 +67,7 @@ cbuffer SceneConstants : register(b0, space0)
     float g_SceneDeltaTime;           // game time step
 
     uint  g_AreaLightLutReady;        // 0 == g_LTC1 / g_LTC2 unbound; see HasAreaLightLut
+    uint  g_ActiveLocalLightCount;   // 0 == empty, shader must not read the list
 };
 
 // A slot from a current or immediately previous light sample remains addressable.

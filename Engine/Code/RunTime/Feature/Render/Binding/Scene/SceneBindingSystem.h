@@ -65,6 +65,10 @@ namespace Spark::Render
 
         DeviceArray m_lightBuffer;
 
+        StagingBuffer           m_activeLocalLightSlotBuffer;
+        eastl::vector<uint32_t> m_activeLocalLightSlots;
+        RHI::RHIHandle          m_activeLocalLightSlot = RHI::NullHandle;
+
         //! A row a shadow map, all of them written.
         StagingBuffer                 m_shadowViewBuffer;
         eastl::vector<ShadowViewData> m_shadowViews;

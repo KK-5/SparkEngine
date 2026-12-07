@@ -44,6 +44,9 @@ namespace Spark::Render
     //! Persistent g_Lights buffer, indexed by light slot.
     struct LightBufferTag {};
 
+    //! This frame's compact list of local analytic slots in g_Lights.
+    struct ActiveLocalLightSlotBufferTag {};
+
     //! Exclusive upper bound on the current light slots. The range can contain holes.
     struct SceneLightSlotCount
     {

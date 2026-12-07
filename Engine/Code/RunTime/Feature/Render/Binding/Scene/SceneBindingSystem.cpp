@@ -151,6 +151,13 @@ namespace Spark::Render
             }
         }
         {
+            StagingBuffer::Descriptor lightSlotDesc;
+            lightSlotDesc.m_name            = ObjectName(SharedInput::ActiveLocalLightSlots);
+            lightSlotDesc.m_bindFlags       = RHI::BufferBindFlags::ShaderRead;
+            lightSlotDesc.m_initialCapacity = sizeof(uint32_t);
+            m_activeLocalLightSlotBuffer.Init(device, lightSlotDesc);
+        }
+        {
             StagingBuffer::Descriptor shadowDesc;
             shadowDesc.m_name            = ObjectName(SharedInput::ShadowViews);
             shadowDesc.m_bindFlags       = RHI::BufferBindFlags::ShaderRead;
@@ -407,6 +414,7 @@ namespace Spark::Render
 
     uint32_t SceneBindingSystem::UpdateLights(WorldContext& world)
     {
+        m_activeLocalLightSlots.clear();
         if (m_lightBuffer.GetResource() == RHI::NullHandle)
         {
             return 0;
@@ -451,6 +459,11 @@ namespace Spark::Render
             const uint32_t index = slot.Get();
             m_lightBuffer.Set(index, record);
             slotCount = eastl::max(slotCount, index + 1u);
+            if (rd.m_type == Light::LightType::Point || rd.m_type == Light::LightType::Spot
+                || rd.m_type == Light::LightType::Rect)
+            {
+                m_activeLocalLightSlots.push_back(index);
+            }
         });
         for (auto [entity, emitter] : world.GetView<EmissiveLightSlot>().each())
         {
@@ -602,6 +615,10 @@ namespace Spark::Render
         const uint32_t lightSlotCount = UpdateLights(*world);
         rhiCtx->Get<SceneLightSlotCount>(m_values).m_count = lightSlotCount;
 
+        WriteAndBind<ActiveLocalLightSlotBufferTag>(*rhiCtx,
+            m_activeLocalLightSlotBuffer, m_activeLocalLightSlots,
+            SharedInput::ActiveLocalLightSlots, m_activeLocalLightSlot);
+
         // The BRDF LUT is its own table, not part of the sky's set: it is published whether or
         // not there is a skybox, since a pass reads it as soon as the table is there.
         const auto brdfLut = FindLookupTable<BRDFLutTag>(*rhiCtx);
@@ -630,6 +647,8 @@ namespace Spark::Render
         // table's, and a missing address trips a hard assert. The shader loop is empty while
         // count is 0.
         PushSharedConstant(*values, RHI::InputName(SharedInput::LightSlotCount), lightSlotCount);
+        PushSharedConstant(*values, RHI::InputName(SharedInput::ActiveLocalLightCount),
+            static_cast<uint32_t>(m_activeLocalLightSlots.size()));
 
         // Same unconditional-write rule as g_LightSlotCount; 0 mips is also the shader's gate,
         // since the cubes share g_Lights' table and "unbound" there means stale, not null.
@@ -676,6 +695,8 @@ namespace Spark::Render
             world->Clear<LightSlot, EmissiveLightSlot>();
         }
         m_lightBuffer.Shutdown(rhiCtx);
+        m_activeLocalLightSlotBuffer.Shutdown();
+        m_activeLocalLightSlot = RHI::NullHandle;
         m_shadowViewBuffer.Shutdown();
         m_viewShadowMapBuffer.Shutdown();
         m_shadowViewSlot = RHI::NullHandle;
