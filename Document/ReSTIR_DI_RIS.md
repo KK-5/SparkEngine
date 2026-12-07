@@ -266,14 +266,23 @@ $$
 
 #### 1.3 用单样本直接光验收
 
-在 `DirectLightingPass` 加可切换的验证路径。从世界位置查格，等概率抽一个槽，再用 `SampleSelectedLight` 在获选灯上生成具体样本。若灯内条件 PDF 为 $p_{\mathrm{shape}}$，估计量为 $W\,f/p_{\mathrm{shape}}$，其中 $f$ 是含可见性的当前表面 RGB 贡献，评估时使用与条件 PDF 一致的测度。格内抽到空槽时贡献为零。查格落到覆盖范围外时，按配置从同一个局部灯池执行均匀选灯或使用 `Power_RIS` 的预采样条目。 [SparkEngine 灯内采样](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L329) · [RTXDI 查格、取槽与格外回退](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L136-L264)
+按 [§1.4](#14-接入静态发光网格) 将发光网格纳入候选池后，在 `DirectLightingPass` 加可切换的验证路径。从世界位置查格，等概率抽一个槽。解析灯用 `SampleSelectedLight` 生成具体样本，几何灯在槽中指定的三角形上抽点。若灯内条件 PDF 为 $p_{\mathrm{shape}}$，估计量为 $W\,f/p_{\mathrm{shape}}$，其中 $f$ 是含可见性的当前表面 RGB 贡献，评估时使用与条件 PDF 一致的测度。格内抽到空槽时贡献为零。查格落到覆盖范围外时，按配置从同一个局部灯池执行均匀选灯或使用 `Power_RIS` 的预采样条目。 [SparkEngine 灯内采样](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L329) · [RTXDI 查格、取槽与格外回退](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L136-L264)
 
 | 场景 | 检查项 |
 | --- | --- |
-| 单灯、两盏不同功率的灯 | 单灯在体积评分为正时选灯权重为 1。两灯用固定候选与随机数核对入选结果和 $W$。 |
+| 单个解析灯、两盏不同功率的解析灯 | 单灯在体积评分为正时选灯权重为 1。两灯用固定候选与随机数核对入选结果和 $W$。 |
+| 只靠发光网格照明的表面 | 用至少两个面积不同的三角形，核对槽里的三角形索引和灯内 PDF，并与同一组网格的高样本数均匀采样比较。 |
 | 多房间、局部密集灯 | 固定相机和灯集合，用同一局部灯池的高样本数均匀采样作为直接光参考，在降噪、TAA 和色调映射前核对线性 HDR 累积均值。另用相同着色样本预算比较有贡献候选的比例与噪声，并记录建表 GPU 耗时。 |
 | 相机跨格或跨覆盖边界，灯移动或删除 | 检查格子切换、格外回退、空槽和灯槽有效性，观察有无持续的亮度跳变。 |
 
-#### 1.4 接入静态发光三角形
+#### 1.4 接入静态发光网格
 
-解析灯通过验证后，将静态发光网格纳入同一个 ReGIR 里程碑。SparkEngine 当前用一个灯槽表示整张发光网格，选灯后再均匀选三角形。按 RTXDI Full Sample 的候选粒度，准备每个发光三角形的世界空间顶点、面积和平均辐亮度，保留回到原网格及三角形的索引。带发光纹理时，使用三角形上的平均辐亮度做候选评分，最终在选中的点上求实际发光。三角形条目使用同一套填槽与查询流程。 [SparkEngine 发光网格登记](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L311) · [RTXDI 发光三角形准备](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#mesh-light-processing)
+解析灯的填槽结果验收后，将静态发光网格纳入同一份活跃局部灯列表。每个活跃发光网格占一项，存原始 `SceneLights` 槽位 ID。填槽时先抽灯槽，抽到发光网格再从它的 `TriangleCount` 个三角形中均匀抽一个。列表大小随发光网格数增长，体积评分仍以三角形为单位。 [SparkEngine 发光网格登记](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp#L319) · [RTXDI 三角形体积评分](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/PolymorphicLight.hlsli#L625-L637)
+
+设活跃局部灯列表有 $N$ 项，抽中的网格有 $T_l$ 个三角形。均匀模式下，解析灯的候选概率为 $q(l)=1/N$，网格三角形的候选概率为 $q(l,t)=1/(N T_l)$。填槽按这个联合概率计算 RIS 权重，获选样本保存原始灯槽 ID、`PrimitiveIndex` 和 $W$。覆盖范围外的均匀回退沿用同一套两级选样，直接用实际联合概率给样本加权。
+
+建表复用发光灯槽中的 `GeometryData` 和实例变换。通过现有索引寻址只取三个顶点位置，计算世界空间重心和面积，用近似立体角乘发光亮度作为体积评分。沿用现有发光网格的双面发光规则。第一版以材质的发光颜色和强度估计评分，发光纹理在正式着色时按采样点的 UV 求值。 [几何读取](../Engine/Asset/Shaders/Lib/Geometry/MeshGeometry.hlsli#L47) · [世界空间三角形](../Engine/Asset/Shaders/Lib/Geometry/GeometrySurface.hlsli#L19) · [最终发光求值](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L233)
+
+读取 ReGIR 槽时，在 `PrimitiveIndex` 指定的三角形上均匀抽一点。此时面积条件 PDF 为 $1/A_t$，其中 $A_t$ 是该三角形的世界空间面积。现有网格采样会在着色阶段抽三角形，因此其 PDF 还含有 $1/T_l$。在 ReGIR 路径中，这个因子已经计入建表的 $q(l,t)$。 [现有网格采样 PDF](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L229)
+
+按已验收抓帧的 2,229 格、每格 64 槽、每槽 8 个候选计算，一帧约有 114 万次候选评分。若几何灯占候选的三分之一，按每个候选读取三个 32 位索引和三个顶点位置估算，几何读取的有效载荷约为每帧 18.3 MB。实际显存流量受缓存命中和访问分布影响，以建表 pass 的 GPU 耗时判断是否值得增加缓存。如果重复读取和变换成为瓶颈，再缓存逐三角形的世界空间重心、面积和平均发光亮度，供后续候选评分复用。每次建表仍重新抽候选，实际着色仍在获选三角形上抽点。 [当前建表预算](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/ReGIRBuildPass.cpp#L16)
