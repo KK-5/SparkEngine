@@ -47,6 +47,9 @@ namespace Spark::Render
     //! This frame's compact list of local analytic and emissive mesh slots in g_Lights.
     struct ActiveLocalLightSlotBufferTag {};
 
+    //! This frame's compact list of directional light slots in g_Lights.
+    struct DirectionalLightSlotBufferTag {};
+
     //! Exclusive upper bound on the current light slots. The range can contain holes.
     struct SceneLightSlotCount
     {

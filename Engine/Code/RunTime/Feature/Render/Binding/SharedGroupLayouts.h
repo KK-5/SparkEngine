@@ -37,6 +37,8 @@ namespace Spark::Render
         inline constexpr const char* AreaLightLutReady = "g_AreaLightLutReady";
         inline constexpr const char* ActiveLocalLightSlots = "g_ActiveLocalLightSlots";
         inline constexpr const char* ActiveLocalLightCount = "g_ActiveLocalLightCount";
+        inline constexpr const char* DirectionalLightSlots = "g_DirectionalLightSlots";
+        inline constexpr const char* DirectionalLightCount = "g_DirectionalLightCount";
 
         // space1, the views
         inline constexpr const char* Views = "g_Views";

@@ -156,6 +156,9 @@ namespace Spark::Render
             lightSlotDesc.m_bindFlags       = RHI::BufferBindFlags::ShaderRead;
             lightSlotDesc.m_initialCapacity = sizeof(uint32_t);
             m_activeLocalLightSlotBuffer.Init(device, lightSlotDesc);
+
+            lightSlotDesc.m_name = ObjectName(SharedInput::DirectionalLightSlots);
+            m_directionalLightSlotBuffer.Init(device, lightSlotDesc);
         }
         {
             StagingBuffer::Descriptor shadowDesc;
@@ -415,6 +418,7 @@ namespace Spark::Render
     uint32_t SceneBindingSystem::UpdateLights(WorldContext& world)
     {
         m_activeLocalLightSlots.clear();
+        m_directionalLightSlots.clear();
         if (m_lightBuffer.GetResource() == RHI::NullHandle)
         {
             return 0;
@@ -463,6 +467,10 @@ namespace Spark::Render
                 || rd.m_type == Light::LightType::Rect)
             {
                 m_activeLocalLightSlots.push_back(index);
+            }
+            else if (rd.m_type == Light::LightType::Directional)
+            {
+                m_directionalLightSlots.push_back(index);
             }
         });
         for (auto [entity, emitter] : world.GetView<EmissiveLightSlot>().each())
@@ -619,6 +627,9 @@ namespace Spark::Render
         WriteAndBind<ActiveLocalLightSlotBufferTag>(*rhiCtx,
             m_activeLocalLightSlotBuffer, m_activeLocalLightSlots,
             SharedInput::ActiveLocalLightSlots, m_activeLocalLightSlot);
+        WriteAndBind<DirectionalLightSlotBufferTag>(*rhiCtx,
+            m_directionalLightSlotBuffer, m_directionalLightSlots,
+            SharedInput::DirectionalLightSlots, m_directionalLightSlot);
 
         // The BRDF LUT is its own table, not part of the sky's set: it is published whether or
         // not there is a skybox, since a pass reads it as soon as the table is there.
@@ -650,6 +661,8 @@ namespace Spark::Render
         PushSharedConstant(*values, RHI::InputName(SharedInput::LightSlotCount), lightSlotCount);
         PushSharedConstant(*values, RHI::InputName(SharedInput::ActiveLocalLightCount),
             static_cast<uint32_t>(m_activeLocalLightSlots.size()));
+        PushSharedConstant(*values, RHI::InputName(SharedInput::DirectionalLightCount),
+            static_cast<uint32_t>(m_directionalLightSlots.size()));
 
         // Same unconditional-write rule as g_LightSlotCount; 0 mips is also the shader's gate,
         // since the cubes share g_Lights' table and "unbound" there means stale, not null.
@@ -698,6 +711,8 @@ namespace Spark::Render
         m_lightBuffer.Shutdown(rhiCtx);
         m_activeLocalLightSlotBuffer.Shutdown();
         m_activeLocalLightSlot = RHI::NullHandle;
+        m_directionalLightSlotBuffer.Shutdown();
+        m_directionalLightSlot = RHI::NullHandle;
         m_shadowViewBuffer.Shutdown();
         m_viewShadowMapBuffer.Shutdown();
         m_shadowViewSlot = RHI::NullHandle;

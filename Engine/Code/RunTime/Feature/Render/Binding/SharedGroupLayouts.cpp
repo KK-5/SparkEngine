@@ -32,6 +32,7 @@ namespace Spark::Render
             { SharedInput::ViewShadowMaps, 7 },
             { SharedInput::ReGIRParams,     8 },
             { SharedInput::ActiveLocalLightSlots, 9 },
+            { SharedInput::DirectionalLightSlots, 10 },
         };
         constexpr SceneImageInput SceneImages[] = {
             { SharedInput::IrradianceCube,  RHI::ShaderInputImageType::ImageCube, 1 },
@@ -64,7 +65,7 @@ namespace Spark::Render
             for (const char* name : { SharedInput::LightSlotCount, SharedInput::PrefilteredMips, SharedInput::EnvIntensity,
                                       SharedInput::ShadowTexelSize, SharedInput::FrameNumber, SharedInput::GameTime,
                                       SharedInput::PrevGameTime, SharedInput::DeltaTime, SharedInput::AreaLightLutReady,
-                                      SharedInput::ActiveLocalLightCount })
+                                      SharedInput::ActiveLocalLightCount, SharedInput::DirectionalLightCount })
             {
                 inputs.m_constants.push_back(RHI::ShaderInputConstantDescriptor(
                     RHI::InputName(name), constantOffset, 4, 0, kSceneSpaceId));

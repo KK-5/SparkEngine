@@ -29,6 +29,9 @@ StructuredBuffer<ReGIRParameters> g_ReGIRParams : register(t8, space0);
 // One original g_Lights slot per active local light, including emissive meshes.
 StructuredBuffer<uint> g_ActiveLocalLightSlots : register(t9, space0);
 
+// One original g_Lights slot per active directional light.
+StructuredBuffer<uint> g_DirectionalLightSlots : register(t10, space0);
+
 // The active skybox's baked environment. g_PrefilteredCube's mips are a ROUGHNESS axis
 // (mip n == roughness n/(mipCount-1)), not a detail chain — always sample it with an
 // explicit LOD.
@@ -68,6 +71,7 @@ cbuffer SceneConstants : register(b0, space0)
 
     uint  g_AreaLightLutReady;        // 0 == g_LTC1 / g_LTC2 unbound; see HasAreaLightLut
     uint  g_ActiveLocalLightCount;   // 0 == empty, shader must not read the list
+    uint  g_DirectionalLightCount;   // 0 == empty, shader must not read the list
 };
 
 // A slot from a current or immediately previous light sample remains addressable.
