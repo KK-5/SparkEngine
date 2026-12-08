@@ -1,10 +1,8 @@
-// Real-time direct lighting: one light sample and one pure GGX reflection sample.
-// This allocation is separate from the reference integrator's mixed-BRDF strategy.
+// Shade the selected ReSTIR DI sample and produce the raw denoiser guides.
 #ifndef SPARK_LIB_RAY_TRACING_DIRECT_LIGHTING_HLSLI
 #define SPARK_LIB_RAY_TRACING_DIRECT_LIGHTING_HLSLI
 
-#include <Shaders/Lib/Color.hlsli>
-#include <Shaders/Lib/RayTracing/RayTracingLighting.hlsli>
+#include <Shaders/Lib/Sample/ReSTIRDISampling.hlsli>
 
 struct DirectLightingSampleHistory
 {
@@ -12,202 +10,44 @@ struct DirectLightingSampleHistory
     float2 Luminance; // diffuse, specular
 };
 
-struct DirectLightingEstimate
-{
-    float3 Diffuse;
-    float3 Specular;
-    // World-space distances without denoiser packing.
-    float DiffuseHitDistance; // receiver to the occluder or to the visible light sample
-    float SpecularHitDistance; // first event along the GGX direction, or the ray limit on a miss
-};
-
-// GGX emitter discovery uses this original-receiver ray. Offsetting it would
-// change the emitter point/direction and invalidate the PDF evaluated at receiver.
-RayDesc MakeDirectLightingGGXRay(GeometrySurface surface, float3 direction,
-                                  RayTracingLightingSettings settings)
-{
-    RayDesc ray;
-    ray.Origin = surface.WorldPosition;
-    ray.Direction = direction;
-    ray.TMin = settings.RayBias;
-    ray.TMax = settings.MaxDistance;
-    return ray;
-}
-
-// Self-intersection exclusion and finite range are part of this estimator's
-// GGX technique support. Outside it, only the light technique contributes.
-bool SupportsDirectLightingGGXSample(LightSample lightSample, RayTracingLightingSettings settings)
-{
-    if (lightSample.IsDelta || lightSample.IsInfinite
-        || lightSample.Distance < settings.RayBias || lightSample.Distance > settings.MaxDistance)
-    {
-        return false;
-    }
-    // Analytic rectangle support is local to this estimator. Do not change the
-    // shared capability flag: reference paths do not discover these rectangles.
-    return lightSample.Type == LIGHT_TYPE_EMISSIVE_MESH || lightSample.Type == LIGHT_TYPE_RECT;
-}
-
-// A mesh emitter must also be visible along the original sampling direction:
-// GGX discovers only the closest scene triangle on that ray. Apply this same
-// condition to mesh specular NEE, then apply corrected visibility to both sides.
-// Diffuse keeps the existing corrected-shadow policy; rectangles are enumerated
-// independently and must not be clipped by a scene hit or by another rectangle.
-bool TraceDirectLightingMeshVisibility(GeometrySurface surface, LightSample lightSample,
-                                        RayTracingLightingSettings settings)
-{
-    RayDesc ray = MakeDirectLightingGGXRay(surface, lightSample.Direction, settings);
-    ray.TMax = lightSample.Distance - settings.RayBias;
-    if (ray.TMax <= ray.TMin)
-    {
-        return true;
-    }
-    return TraceOpaqueVisibility(ray, settings.InstanceMask);
-}
-
-DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSample lightSample, BRDFResult brdf, float lightSampleWeight,
-    RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
+DirectLightingSample ShadeDirectLightSample(DirectLightingSurface surface, WeightedDirectLightSample selected,
+    RayTracingLightingSettings settings, out DirectLightingSampleHistory history)
 {
     DirectLightingSample result = (DirectLightingSample)0;
     history = (DirectLightingSampleHistory)0;
     history.Location.LightSlotId = INVALID_LIGHT_SLOT;
-    if (!(lightSampleWeight > 0.0))
+    if (!(selected.Weight > 0.0))
     {
         return result;
     }
-    history.Location = lightSample.Location;
-    RayDesc shadowRay;
-    if (MakeSampledLightShadowRay(surface, lightSample, settings, shadowOriginOffset, shadowRay))
+    const LightSample light = selected.Light;
+    history.Location = light.Location;
+    if (!TraceSampledLightVisibility(surface.Geometry, light, settings, surface.ShadowOriginOffset))
     {
-        RayTracingHit occluder;
-        if (TraceClosestOpaqueTriangle(shadowRay, settings.InstanceMask, occluder))
+        return result;
+    }
+    // The BRDF proposal discovers the closest triangle on the original ray.
+    // Check that same visibility for a mesh point selected by the light proposal.
+    if (!selected.FoundByBrdf && SupportSampleDirectLightWithBrdf(light, settings))
+    {
+        RayDesc ray = MakeDirectLightingReceiverRay(surface.Geometry, light.Direction, settings);
+        ray.TMax = light.Distance - settings.RayBias;
+        if (ray.TMax > ray.TMin)
         {
-            // Measure from the original receiver, before applying the shadow ray offsets.
-            const float3 toOccluder = (shadowRay.Origin - surface.WorldPosition) + shadowRay.Direction * occluder.T;
-            result.HitDistance = length(toOccluder);
-            return result;
-        }
-    }
-    result.HitDistance = lightSample.IsInfinite ? settings.MaxDistance : lightSample.Distance;
-
-    // Keep the cached sample in the same measure as history reconstruction.
-    const float3 sampleIncident = lightSample.Radiance / lightSample.Pdf;
-    const float3 incident = lightSampleWeight * sampleIncident;
-    // Diffuse has no competing GGX estimate. BRDFResult already includes NoL.
-    result.Diffuse = brdf.Diffuse * incident;
-    history.Luminance.x = LuminanceRec709(brdf.Diffuse * sampleIncident);
-    if (!any(brdf.Specular > 0.0))
-    {
-        return result;
-    }
-    if (lightSample.Type == LIGHT_TYPE_EMISSIVE_MESH)
-    {
-        if (!TraceDirectLightingMeshVisibility(surface, lightSample, settings))
-        {
-            return result;
-        }
-    }
-    history.Luminance.y = LuminanceRec709(brdf.Specular * sampleIncident);
-    float weight = 1.0;
-    if (SupportsDirectLightingGGXSample(lightSample, settings))
-    {
-        const float ggxPdf = EvaluateGGXReflectionPdfV3(material.WorldNormal, V, lightSample.Direction,
-            material.Inputs.Roughness);
-        // Use the uniform proposal as a common heuristic so both techniques'
-        // weights sum to one at the same emitter location. The actual light
-        // sampling correction is already included in incident.
-        const float lightPdf = lightSample.Pdf * rcp(float(g_ActiveLocalLightCount + g_DirectionalLightCount));
-        weight = MISPowerHeuristic(lightPdf, ggxPdf);
-    }
-    result.Specular = brdf.Specular * incident * weight;
-    return result;
-}
-
-// One sampled direction may see several nonblocking analytic emitters. Every
-// emitter uses its own light-selection PMF and conditional solid-angle density.
-float3 EvaluateDirectLightingGGXContribution(float3 specular, float ggxPdf,
-    LightSamplingContext context, LightSample lightSample)
-{
-    const float lightPdf = EvaluateUniformLightPdf(context, lightSample.Location);
-    const float weight = MISPowerHeuristic(ggxPdf, lightPdf);
-    return specular * lightSample.Radiance * (weight / ggxPdf);
-}
-
-DirectLightingSample EvaluateDirectLightingGGXSample(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, float2 randomSample, SamplerState materialSampler,
-    RayTracingLightingSettings settings, float3 shadowOriginOffset)
-{
-    DirectLightingSample result = (DirectLightingSample)0;
-    float3 direction;
-    float ggxPdf;
-    if (!SampleGGXReflection(material.WorldNormal, V, material.Inputs.Roughness,
-        randomSample, direction, ggxPdf))
-    {
-        return result;
-    }
-    // Keep failed samples as zero contribution, without retries or PDF renormalization.
-    if (!any(shadowOriginOffset != 0.0) && dot(surface.WorldGeometricNormal, direction) <= 0.0)
-    {
-        return result;
-    }
-    const BRDFResult brdf = EvaluateRayTracingBRDF(material, V, direction);
-    const RayDesc ray = MakeDirectLightingGGXRay(surface, direction, settings);
-    result.HitDistance = ray.TMax;
-    RayTracingHit hit;
-    if (TraceClosestOpaqueTriangle(ray, settings.InstanceMask, hit))
-    {
-        // Keep the geometry distance even when the hit contributes no radiance.
-        result.HitDistance = hit.T;
-        LightSample meshSample;
-        if (any(brdf.Specular > 0.0)
-            && ReconstructEmissiveLightSample(context, hit, materialSampler, meshSample))
-        {
-            // Original-ray discovery already establishes closest-mesh visibility.
-            // Re-aim the corrected shadow ray at the same point, matching NEE.
-            if (TraceSampledLightVisibility(surface, meshSample, settings, shadowOriginOffset))
+            if (!TraceOpaqueVisibility(ray, settings.InstanceMask))
             {
-                result.Specular += EvaluateDirectLightingGGXContribution(
-                    brdf.Specular, ggxPdf, context, meshSample);
+                return result;
             }
         }
     }
 
-    if (!any(brdf.Specular > 0.0))
-    {
-        return result;
-    }
-    uint nextLightIndex = 0u;
-    LightSample rectSample;
-    [loop]
-    while (QueryNextVisibleRectLight(surface, context, ray, materialSampler,
-        settings, shadowOriginOffset, nextLightIndex, rectSample))
-    {
-        result.Specular += EvaluateDirectLightingGGXContribution(
-            brdf.Specular, ggxPdf, context, rectSample);
-        result.HitDistance = min(result.HitDistance, rectSample.Distance);
-    }
-    return result;
-}
-
-// Sum the two specular estimates without dividing by two.
-// No diffuse GGX estimate.
-// context.WorldPosition must equal surface.WorldPosition before shadow offsets.
-// Settings require 0 < RayBias < MaxDistance.
-DirectLightingEstimate EvaluateDirectLightingMIS(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, LightSample selectedLight, BRDFResult lightBrdf, float lightSampleWeight,
-    float2 ggxRandomSample, SamplerState materialSampler,
-    RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
-{
-    const DirectLightingSample lightSample = EvaluateDirectLightingLightSample(surface, material, V,
-        selectedLight, lightBrdf, lightSampleWeight, settings, shadowOriginOffset, history);
-    const DirectLightingSample ggxSample = EvaluateDirectLightingGGXSample(surface, material, V, context,
-        ggxRandomSample, materialSampler, settings, shadowOriginOffset);
-    DirectLightingEstimate result;
-    result.Diffuse = lightSample.Diffuse;
-    result.Specular = lightSample.Specular + ggxSample.Specular;
-    result.DiffuseHitDistance = lightSample.HitDistance;
-    result.SpecularHitDistance = ggxSample.HitDistance;
+    result.HitDistance = light.IsInfinite ? settings.MaxDistance : light.Distance;
+    const float3 diffuse = selected.Brdf.Diffuse * light.Radiance;
+    const float3 specular = selected.Brdf.Specular * light.Radiance;
+    result.Diffuse = diffuse * selected.Weight;
+    result.Specular = specular * selected.Weight;
+    // Keep the cached luminance in the measure used by the history reprobe.
+    history.Luminance = float2(LuminanceRec709(diffuse), LuminanceRec709(specular)) / light.Pdf;
     return result;
 }
 

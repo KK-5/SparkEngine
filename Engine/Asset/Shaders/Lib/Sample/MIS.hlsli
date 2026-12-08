@@ -1,8 +1,15 @@
 #ifndef SPARK_LIB_MIS_HLSLI
 #define SPARK_LIB_MIS_HLSLI
 
-// Power heuristic (beta = 2). Densities must use the same measure. For one
-// sample per technique, pass their PDFs; for n samples, pass n * PDF instead.
+// Both heuristics take densities in the same measure, scaled by each
+// technique's sample count.
+float2 MISBalanceHeuristic(float2 densities)
+{
+    const float densitySum = densities.x + densities.y;
+    return densitySum > 0.0 ? densities / densitySum : 0.0;
+}
+
+// Power heuristic (beta = 2).
 float MISPowerHeuristic(float sampledPdf, float competingPdf)
 {
     const float scale = max(sampledPdf, competingPdf);

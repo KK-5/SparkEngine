@@ -56,15 +56,17 @@ cbuffer TemporalAAParams : register(b0, space2)
 
 static const float kMaxEdgeClipRelaxation = 0.25;
 static const float kEdgeClipMotionLimit = 0.5; // pixels per frame
+static const float kMaxHistoryColor = 65504.0; // FP16 history
 
 float3 ToPerceptual(float3 color)
 {
-    return color * rcp(1.0 + LuminanceRec709(color));
+    // Bicubic history can undershoot below zero around high-contrast edges.
+    return color * rcp(1.0 + max(LuminanceRec709(color), 0.0));
 }
 
 float3 FromPerceptual(float3 color)
 {
-    return color * rcp(1.0 - LuminanceRec709(color));
+    return color * rcp(max(1.0 - LuminanceRec709(color), rcp(kMaxHistoryColor)));
 }
 
 float3 RGBToYCoCg(float3 color)
@@ -82,7 +84,8 @@ float3 YCoCgToRGB(float3 color)
 
 float3 LoadCurrentColor(int2 px)
 {
-    return ToPerceptual(g_SceneColor.Load(int3(px, 0)).rgb);
+    const float3 color = g_SceneColor.Load(int3(px, 0)).rgb;
+    return ToPerceptual(all(isfinite(color)) ? color : 0.0);
 }
 
 // Quality-mode clipping towards the current colour. Clamping the target handles
@@ -149,7 +152,8 @@ float4 SampleHistory(ViewData view, float2 viewUV, int2 minPx, int2 maxPx)
 
 float4 EncodeResult(float3 perceptualColor, float historyWeight)
 {
-    return float4(FromPerceptual(perceptualColor), historyWeight);
+    const float3 color = clamp(FromPerceptual(perceptualColor), -kMaxHistoryColor, kMaxHistoryColor);
+    return float4(color, historyWeight);
 }
 
 float4 TemporalAA(int2 px)

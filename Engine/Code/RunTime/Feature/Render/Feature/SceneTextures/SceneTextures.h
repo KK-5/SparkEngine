@@ -10,17 +10,11 @@
 //! into another to learn them. Each is written by one pass and read by the ones after it.
 namespace Spark::Render::SceneTextures
 {
-    //! Direct lighting before composition: one light sample + one pure GGX sample
-    //! per pixel, specular MIS, no temporal accumulation or pre-exposure. RGB is divided by
+    //! Direct lighting before composition uses one selected light per pixel for both lobes.
+    //! Initial sampling combines light and BRDF proposals with MIS. RGB is divided by
     //! DirectLightingSignal.hlsli's material factors (floor 0.02).
-    //! Diffuse alpha is receiver-to-light distance, retained for occluded samples
-    //! and lights with shadows disabled; invalid/zero-response light samples use 0.
-    //! Specular alpha is the distance to the nearest emitter contributing along
-    //! the GGX direction, or the light-sample distance if only it contributed
-    //! specular. Zero means neither sample contributed specular.
-    //! Infinite distances are capped at 65504.
-    //! Distances use the original receiver, not corrected shadow origins, and are
-    //! neither averaged nor divided by PDFs/material factors or weighted by MIS.
+    //! Both alpha channels hold the distance from the receiver to the visible selected light.
+    //! Zero marks an absent distance guide. Infinite distances are capped at 65504.
     //! The guides use signed world normals + effective perceptual roughness
     //! (minimum 0.045, matching the BRDF/GGX sampler), positive linear
     //! viewZ (1e30 for background), and unjittered previousUV-currentUV motion.

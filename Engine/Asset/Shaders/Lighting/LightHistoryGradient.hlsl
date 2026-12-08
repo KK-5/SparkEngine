@@ -5,7 +5,7 @@
 // the persisted previous one.
 #include <Shaders/ViewBindings.hlsli>
 #include <Shaders/Lib/DeferredShadingCommon.hlsli>
-#include <Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli>
+#include <Shaders/Lib/RayTracing/RayTracingLighting.hlsli>
 #include <Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli>
 #include "DirectLightingSignal.hlsli"
 

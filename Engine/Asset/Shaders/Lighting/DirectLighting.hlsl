@@ -1,11 +1,9 @@
-// One resampled light and one pure GGX direction per GBuffer pixel; specular uses MIS.
+// Initial ReSTIR DI sampling and shading of one selected light per G-buffer pixel.
 // No primary ray, indirect lighting, pre-exposure or temporal accumulation.
 #include <Shaders/ViewBindings.hlsli>
 #include <Shaders/Lib/DeferredShadingCommon.hlsli>
 #include <Shaders/Lib/Velocity.hlsli>
 #include <Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli>
-#include <Shaders/Lib/Sample/ReGIROnion.hlsli>
-#include <Shaders/Lib/Sample/SobolBurley.hlsli>
 #include "DirectLightingSignal.hlsli"
 
 struct ScopeParameters
@@ -26,103 +24,6 @@ Texture2D<float4> g_GBufferShadowOriginOffset : register(t6, space2);
 StructuredBuffer<ReGIRLightSlot> g_ReGIRLightSlots : register(t7, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
 
-static const uint DirectLightCandidateCount = 4u;
-
-// Returns the contribution multiplier before division by LightSample.Pdf.
-float SampleDirectLight(LightSamplingContext context, int cellIndex, float4 randomSample, out LightSample lightSample)
-{
-    const uint lightCount = g_ActiveLocalLightCount + g_DirectionalLightCount;
-    // Keep the same pool probabilities as uniform selection over both lists.
-    if (cellIndex >= 0 && randomSample.x * float(lightCount) < float(g_ActiveLocalLightCount))
-    {
-        const uint slotsPerCell = g_Scope.reGIRSlotsPerCell;
-        const uint index = min(uint(randomSample.y * float(slotsPerCell)), slotsPerCell - 1u);
-        const ReGIRLightSlot slot = g_ReGIRLightSlots[uint(cellIndex) * slotsPerCell + index];
-        lightSample = (LightSample)0;
-        if (slot.lightSlotId == INVALID_LIGHT_SLOT)
-        {
-            return 0.0;
-        }
-
-        const float poolWeight = float(lightCount) / float(g_ActiveLocalLightCount);
-        const float lightWeight = poolWeight * slot.weight;
-        LightSampleLocation location;
-        location.LightSlotId = slot.lightSlotId;
-        location.PrimitiveIndex = slot.primitiveIndex;
-        location.Coordinates = randomSample.zw;
-        const LightData data = GetLight(slot.lightSlotId);
-        if (data.type == LIGHT_TYPE_EMISSIVE_MESH)
-        {
-            const EmissiveLightData light = DecodeEmissiveLight(data);
-            location.Coordinates = SampleUniformTriangle(randomSample.zw);
-            if (!ReconstructEmissiveMeshSample(context, location, light, g_MaterialSampler, lightSample))
-            {
-                return 0.0;
-            }
-            // The slot already accounts for the triangle draw. Cancel 1/T in
-            // LightSample.Pdf here so history keeps its original PDF convention.
-            return lightWeight / float(light.geometry.TriangleCount);
-        }
-        return ReconstructAnalyticLightSample(context, location, DecodeAnalyticLight(data), lightSample)
-            ? lightWeight : 0.0;
-    }
-
-    float selectionPmf;
-    if (!SampleUniformLight(context, randomSample, g_MaterialSampler, lightSample, selectionPmf))
-    {
-        return 0.0;
-    }
-    return rcp(selectionPmf);
-}
-
-// Stream the candidates through a single reservoir. Visibility is evaluated after selection.
-float ResampleDirectLight(GeometrySurface surface, RayTracingMaterial material, float3 V,
-    LightSamplingContext context, uint frameNumber, uint seed, float3 shadowOriginOffset,
-    out LightSample selectedLight, out BRDFResult selectedBrdf)
-{
-    selectedLight = (LightSample)0;
-    selectedBrdf = (BRDFResult)0;
-    float weightSum = 0.0;
-    float selectedTargetOverPdf = 0.0;
-    const int cellIndex = g_ActiveLocalLightCount != 0u ? ReGIRWorldToCell(context.WorldPosition) : -1;
-    const bool testGeometricNormal = !any(shadowOriginOffset != 0.0);
-
-    [loop]
-    for (uint i = 0u; i < DirectLightCandidateCount; ++i)
-    {
-        const float4 randomSample = SobolBurley4D(frameNumber, i, seed);
-        LightSample candidate;
-        const float sourceWeight = SampleDirectLight(context, cellIndex, randomSample, candidate);
-        if (!(sourceWeight > 0.0 && candidate.Pdf > 0.0) || !any(candidate.Radiance > 0.0)
-            || (testGeometricNormal && dot(surface.WorldGeometricNormal, candidate.Direction) <= 0.0))
-        {
-            continue;
-        }
-
-        const BRDFResult brdf = EvaluateRayTracingBRDF(material, V, candidate.Direction);
-        const float target = LuminanceRec709((brdf.Diffuse + brdf.Specular) * max(candidate.Radiance, 0.0));
-        const float targetOverPdf = target / candidate.Pdf;
-        const float weight = sourceWeight * targetOverPdf;
-        if (!(weight > 0.0))
-        {
-            continue;
-        }
-
-        weightSum += weight;
-        const float reservoirRandom = SobolBurley1D(frameNumber, i, seed);
-        if (reservoirRandom * weightSum < weight)
-        {
-            selectedLight = candidate;
-            selectedBrdf = brdf;
-            selectedTargetOverPdf = targetOverPdf;
-        }
-    }
-
-    // Failed draws still count. The shading path divides by the selected light's PDF.
-    return selectedTargetOverPdf > 0.0
-        ? (weightSum / float(DirectLightCandidateCount)) / selectedTargetOverPdf : 0.0;
-}
-
 struct VSOutput
 {
     float4 Position : SV_Position;
@@ -139,7 +40,7 @@ VSOutput VSMain(uint vertexId : SV_VertexID)
 struct PSOutput
 {
     float4 Diffuse         : SV_Target0; // demodulated scene-linear RGB, light-sample distance
-    float4 Specular        : SV_Target1; // demodulated scene-linear RGB, specular hit distance
+    float4 Specular        : SV_Target1; // demodulated scene-linear RGB, light-sample distance
     float4 NormalRoughness : SV_Target2; // signed world normal, perceptual roughness
     float  ViewZ           : SV_Target3; // positive linear camera depth
     float2 Motion          : SV_Target4; // previous UV - current UV, without jitter
@@ -174,37 +75,30 @@ PSOutput PSMain(VSOutput input)
         return output;
     }
 
-    GeometrySurface surface = (GeometrySurface)0;
-    surface.WorldPosition = worldPosition;
-    surface.WorldGeometricNormal = normalize(DecodeNormal(g_GBufferGeometricNormal.Load(int3(pixel, 0)).xyz));
-    RayTracingMaterial material = (RayTracingMaterial)0;
-    material.WorldNormal = N;
-    material.Inputs.Roughness = gbuffer.Roughness;
-    material.DiffuseColor = gbuffer.DiffuseColor;
-    material.SpecularColor = gbuffer.SpecularColor;
+    DirectLightingSurface surface = (DirectLightingSurface)0;
+    surface.Geometry.WorldPosition = worldPosition;
+    surface.Geometry.WorldGeometricNormal = normalize(DecodeNormal(g_GBufferGeometricNormal.Load(int3(pixel, 0)).xyz));
+    surface.Material.WorldNormal = N;
+    surface.Material.Inputs.Roughness = gbuffer.Roughness;
+    surface.Material.DiffuseColor = gbuffer.DiffuseColor;
+    surface.Material.SpecularColor = gbuffer.SpecularColor;
     const float3 eye = mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
-    const float3 V = normalize(eye - worldPosition);
+    surface.ViewDirection = normalize(eye - worldPosition);
+    surface.ShadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz;
 
-    LightSamplingContext context;
-    context.WorldPosition = worldPosition;
-    context.MaterialMipLevel = 0.0;
-    context.TwoSidedEmission = true; // matches the existing ray-hit emission policy
     RayTracingLightingSettings settings;
     settings.RayBias = max(1e-4, max(abs(worldPosition.x), max(abs(worldPosition.y), abs(worldPosition.z))) * 2e-6);
     settings.MaxDistance = 1e30;
     settings.InstanceMask = 0xFF;
     const uint2 localPixel = uint2(input.Position.xy - view.viewRectMin.xy);
-    const uint seed = MakeSobolBurleyPixelSeed(localPixel, g_Scope.viewIndex);
-    const float2 ggxRandomSample = SobolBurley2D(view.frameNumber, 1u, seed);
-    const float3 shadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz;
-    LightSample lightSample;
-    BRDFResult lightBrdf;
-    const float lightSampleWeight = ResampleDirectLight(surface, material, V, context, view.frameNumber, seed,
-        shadowOriginOffset, lightSample, lightBrdf);
+    SobolSampleSequence sequence;
+    sequence.FrameNumber = view.frameNumber;
+    sequence.Seed = MakeSobolBurleyPixelSeed(localPixel, g_Scope.viewIndex);
+
+    const WeightedDirectLightSample selected = SampleReSTIRDI(surface, settings,
+        g_ReGIRLightSlots, g_Scope.reGIRSlotsPerCell, g_MaterialSampler, sequence);
     DirectLightingSampleHistory sampleHistory;
-    const DirectLightingEstimate lighting = EvaluateDirectLightingMIS(surface, material, V, context,
-        lightSample, lightBrdf, lightSampleWeight, ggxRandomSample, g_MaterialSampler, settings,
-        shadowOriginOffset, sampleHistory);
+    const DirectLightingSample lighting = ShadeDirectLightSample(surface, selected, settings, sampleHistory);
     if (sampleHistory.Location.LightSlotId != INVALID_LIGHT_SLOT)
     {
         output.SampleIdentity = uint2(sampleHistory.Location.LightSlotId + 1u, sampleHistory.Location.PrimitiveIndex);
@@ -214,11 +108,9 @@ PSOutput PSMain(VSOutput input)
     float3 diffuseFactor;
     float3 specularFactor;
     DirectLightingMaterialFactors(gbuffer.DiffuseColor, gbuffer.SpecularColor, diffuseFactor, specularFactor);
-    // Distances are raw world-space guides: no PDF/MIS weighting, averaging or
-    // material factor. Preserve zero for absent distances and cap infinity.
-    const float diffuseHitDistance = min(lighting.DiffuseHitDistance, 65504.0);
-    const float specularHitDistance = min(lighting.SpecularHitDistance, 65504.0);
-    output.Diffuse = float4(lighting.Diffuse / diffuseFactor, diffuseHitDistance);
-    output.Specular = float4(lighting.Specular / specularFactor, specularHitDistance);
+    // Both RELAX channels use the selected light's world-space distance.
+    const float hitDistance = min(lighting.HitDistance, 65504.0);
+    output.Diffuse = float4(lighting.Diffuse / diffuseFactor, hitDistance);
+    output.Specular = float4(lighting.Specular / specularFactor, hitDistance);
     return output;
 }
