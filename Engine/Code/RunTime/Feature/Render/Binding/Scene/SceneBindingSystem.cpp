@@ -477,6 +477,7 @@ namespace Spark::Render
             emitter.m_activeThisFrame = false;
             m_lightBuffer.Set(index, emitter.m_slot.m_record);
             slotCount = eastl::max(slotCount, index + 1u);
+            m_activeLocalLightSlots.push_back(index);
         }
         for (auto [entity, removed] : world.GetView<RemovedEmissiveLightSlot>().each())
         {

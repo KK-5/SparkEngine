@@ -26,7 +26,7 @@ StructuredBuffer<uint> g_ViewShadowMaps : register(t7, space0);
 // This frame's world-space Onion layout and center.
 StructuredBuffer<ReGIRParameters> g_ReGIRParams : register(t8, space0);
 
-// One original g_Lights slot per active local analytic light.
+// One original g_Lights slot per active local light, including emissive meshes.
 StructuredBuffer<uint> g_ActiveLocalLightSlots : register(t9, space0);
 
 // The active skybox's baked environment. g_PrefilteredCube's mips are a ROUGHNESS axis

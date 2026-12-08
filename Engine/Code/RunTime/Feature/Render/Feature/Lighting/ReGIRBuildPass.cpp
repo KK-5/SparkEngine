@@ -1,6 +1,7 @@
 #include "ReGIRBuildPass.h"
 
 #include <Binding/Scene/SceneBinding.h>
+#include <Geometry/MeshGeometry.h>
 #include <Log/ILogSystem.h>
 #include <Pass/ComputePass.h>
 #include <ReGIR/ReGIRParameters.h>
@@ -16,7 +17,7 @@ namespace Spark::Render
         constexpr uint32_t SlotsPerCell = 64;
         constexpr uint32_t BuildSampleCount = 8;
         // ReGIRLightSlot in ReGIRBuild.hlsl.
-        constexpr uint32_t LightSlotStride = sizeof(uint32_t) + sizeof(float);
+        constexpr uint32_t LightSlotStride = 2 * sizeof(uint32_t) + sizeof(float);
     }
 
     void ReGIRBuildPass::SetUp(PassContext& ctx)
@@ -40,9 +41,11 @@ namespace Spark::Render
                 const RHI::AttachmentId parametersName("ReGIRParameters");
                 const RHI::AttachmentId lightsName("SceneLights");
                 const RHI::AttachmentId activeSlotsName("ActiveLocalLightSlots");
+                const RHI::AttachmentId meshName("ReGIRMeshGeometry");
                 if (!p.ImportShared<ReGIRParameterBufferTag>(parametersName)
                     || !p.ImportShared<LightBufferTag>(lightsName)
-                    || !p.ImportShared<ActiveLocalLightSlotBufferTag>(activeSlotsName))
+                    || !p.ImportShared<ActiveLocalLightSlotBufferTag>(activeSlotsName)
+                    || !p.ImportShared<MeshGeometryPoolTag>(meshName))
                 {
                     return;
                 }
@@ -60,6 +63,7 @@ namespace Spark::Render
                 scope.ReadBuffer(parametersName);
                 scope.ReadBuffer(lightsName);
                 scope.ReadBuffer(activeSlotsName);
+                scope.ReadBuffer(meshName);
                 scope.WriteBuffer(slotsName)
                     .View(RHI::BufferViewDescriptor::CreateStructured(0, slotCount, LightSlotStride))
                     .Bind(RHI::InputName("g_ReGIRLightSlots"));

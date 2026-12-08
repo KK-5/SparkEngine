@@ -16,13 +16,13 @@ struct WorldTriangle
     float Area;
 };
 
-WorldTriangle TransformMeshTriangle(float4x4 model, MeshTriangle meshTriangle)
+WorldTriangle TransformMeshTriangle(float4x4 model, float3 position0, float3 position1, float3 position2)
 {
     WorldTriangle world;
-    world.Position0 = mul(model, float4(meshTriangle.Vertex0.Position, 1.0)).xyz;
+    world.Position0 = mul(model, float4(position0, 1.0)).xyz;
     // Transform local differences rather than subtracting translated world positions.
-    world.Edge1 = mul((float3x3)model, meshTriangle.Vertex1.Position - meshTriangle.Vertex0.Position);
-    world.Edge2 = mul((float3x3)model, meshTriangle.Vertex2.Position - meshTriangle.Vertex0.Position);
+    world.Edge1 = mul((float3x3)model, position1 - position0);
+    world.Edge2 = mul((float3x3)model, position2 - position0);
     const float3 crossEdges = cross(world.Edge1, world.Edge2);
     const float twiceArea = length(crossEdges);
     world.Area = 0.5 * twiceArea;
@@ -30,6 +30,12 @@ WorldTriangle TransformMeshTriangle(float4x4 model, MeshTriangle meshTriangle)
     // must reject them before dividing by area or constructing an area PDF.
     world.GeometricNormal = twiceArea > 0.0 ? crossEdges / twiceArea : float3(0.0, 0.0, 0.0);
     return world;
+}
+
+WorldTriangle TransformMeshTriangle(float4x4 model, MeshTriangle meshTriangle)
+{
+    return TransformMeshTriangle(model, meshTriangle.Vertex0.Position,
+        meshTriangle.Vertex1.Position, meshTriangle.Vertex2.Position);
 }
 
 struct GeometrySurface

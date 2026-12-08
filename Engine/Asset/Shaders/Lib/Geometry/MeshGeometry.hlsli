@@ -4,7 +4,9 @@
 
 #include <Shaders/GeometryBindings.hlsli>
 
-// Resource::StandardVertex: object-space position/normal/tangent and UV0, 48 bytes.
+// Resource::StandardVertex: object-space position/normal/tangent and UV0.
+static const uint MESH_VERTEX_STRIDE = 48u;
+
 struct MeshVertex
 {
     float3 Position;
@@ -20,11 +22,16 @@ struct MeshTriangle
     MeshVertex Vertex2;
 };
 
+float3 LoadMeshVertexPosition(uint vertexIndex)
+{
+    return asfloat(g_MeshGeometry.Load3(vertexIndex * MESH_VERTEX_STRIDE));
+}
+
 MeshVertex LoadMeshVertex(uint vertexIndex)
 {
-    const uint address = vertexIndex * 48u;
+    const uint address = vertexIndex * MESH_VERTEX_STRIDE;
     MeshVertex vertex;
-    vertex.Position = asfloat(g_MeshGeometry.Load3(address));
+    vertex.Position = LoadMeshVertexPosition(vertexIndex);
     vertex.Normal = asfloat(g_MeshGeometry.Load3(address + 12u));
     vertex.Tangent = asfloat(g_MeshGeometry.Load4(address + 24u));
     vertex.TexCoord0 = asfloat(g_MeshGeometry.Load2(address + 40u));
