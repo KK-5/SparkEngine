@@ -181,7 +181,7 @@ flowchart TD
 
 #### 8.1 初始 RIS
 
-SparkEngine 先实现并独立验证 [ReGIR 候选生成方案](#1-regir-候选生成方案)，再将它接入这里的像素级初始 RIS。
+SparkEngine 已将 [ReGIR 候选生成](#1-regir-候选生成方案)接入[像素级初始 RIS](#2-像素级初始-ris)。
 
 从当前像素的表面数据得到着色位置、法线、观察方向和材质。从容易抽样的光源分布生成 $M_0$ 个候选，对每个候选依次执行：
 
@@ -235,7 +235,7 @@ $$
 
 ReGIR 接替临时的 `LightWeightTree` 候选生成路径，采用 RTXDI 的 `Onion` 布局。ReGIR 按格子内的预期贡献重采样，让不同位置的着色点从各自的候选分布抽灯。实现与验证使用同一个固定版本的 RTXDI，分别对照层组生成、格子查询、体积评分、填槽和格外回退。 [RTXDI ReGIR 集成说明](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#world-space-sampling-and-regir)
 
-帧内顺序为 `SceneLights 更新 → 局部灯准备 → ReGIR 填槽 → 直接光验证`。格子划分可以单独完成并验收。候选生成通过直接光验证后，再接前置知识中的 [§8.1 初始 RIS](#81-初始-ris)，随后实现时域和空间复用。 [SparkEngine 帧管线](../Engine/Code/RunTime/Feature/Render/RenderSystem.cpp#L264)
+帧内顺序为 `SceneLights 更新 → 准备局部灯和方向光列表 → ReGIR 填槽 → 像素级初始 RIS 与直接光着色`。格子划分和单样本直接光已分别验证，时域和空间复用尚未接入。 [SparkEngine 帧管线](../Engine/Code/RunTime/Feature/Render/RenderSystem.cpp#L264)
 
 #### 1.1 第一笔提交验证 Onion 格子划分
 
@@ -266,7 +266,7 @@ $$
 
 #### 1.3 用单样本直接光验收
 
-按 [§1.4](#14-接入静态发光网格) 将发光网格纳入候选池后，在 `DirectLightingPass` 加可切换的验证路径。从世界位置查格，等概率抽一个槽。解析灯用 `SampleSelectedLight` 生成具体样本，几何灯在槽中指定的三角形上抽点。若灯内条件 PDF 为 $p_{\mathrm{shape}}$，估计量为 $W\,f/p_{\mathrm{shape}}$，其中 $f$ 是含可见性的当前表面 RGB 贡献，评估时使用与条件 PDF 一致的测度。格内抽到空槽时贡献为零。查格落到覆盖范围外时，按配置从同一个局部灯池执行均匀选灯或使用 `Power_RIS` 的预采样条目。 [SparkEngine 灯内采样](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L329) · [RTXDI 查格、取槽与格外回退](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L136-L264)
+单样本版本已接入 `DirectLightingPass`（`c719e0d2`）。按灯数比例选择局部灯或方向光。选中局部灯时，从世界位置查格，等概率抽一个槽，几何灯在槽指定的三角形上均匀采点。设选中局部灯池的概率为 $P_{\mathrm{local}}$，灯内条件 PDF 为 $p_{\mathrm{shape}}$，槽权重为 $W_{\mathrm{cell}}$，则格内局部光路径的估计量为 $W_{\mathrm{cell}}f/(P_{\mathrm{local}}p_{\mathrm{shape}})$，其中 $f$ 是使用相同测度的、包含可见性的当前表面 RGB 贡献。格内抽到空槽时贡献为零。方向光和格外局部灯沿用均匀选灯。 [SparkEngine 直接光采样](../Engine/Asset/Shaders/Lighting/DirectLighting.hlsl#L32) · [RTXDI 查格、取槽与格外回退](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L136-L264)
 
 | 场景 | 检查项 |
 | --- | --- |
@@ -286,3 +286,11 @@ $$
 读取 ReGIR 槽时，在 `PrimitiveIndex` 指定的三角形上均匀抽一点。此时面积条件 PDF 为 $1/A_t$，其中 $A_t$ 是该三角形的世界空间面积。现有网格采样会在着色阶段抽三角形，因此其 PDF 还含有 $1/T_l$。在 ReGIR 路径中，这个因子已经计入建表的 $q(l,t)$。 [现有网格采样 PDF](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L229)
 
 按已验收抓帧的 2,229 格、每格 64 槽、每槽 8 个候选计算，一帧约有 114 万次候选评分。若几何灯占候选的三分之一，按每个候选读取三个 32 位索引和三个顶点位置估算，几何读取的有效载荷约为每帧 18.3 MB。实际显存流量受缓存命中和访问分布影响，以建表 pass 的 GPU 耗时判断是否值得增加缓存。如果重复读取和变换成为瓶颈，再缓存逐三角形的世界空间重心、面积和平均发光亮度，供后续候选评分复用。每次建表仍重新抽候选，实际着色仍在获选三角形上抽点。 [当前建表预算](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/ReGIRBuildPass.cpp#L16)
+
+### 2. 像素级初始 RIS
+
+主渲染现已在 `DirectLightingPass` 中对每个像素生成 4 个直接光候选。每次抽样按灯数比例选择局部灯池或方向光池。格内局部灯从 ReGIR 槽取样，格外局部灯和方向光均匀选灯。空槽、采样失败和零贡献候选都以零权重计入这 4 次抽样。测试场景的画面验证中，4 候选版本比单样本版本的可见噪点少。 [候选生成与重采样](../Engine/Asset/Shaders/Lighting/DirectLighting.hlsl#L79)
+
+每个有效候选用当前表面的漫反射与镜面 BRDF 乘入射辐亮度，再取亮度作为未遮挡评分 $t_i$。代码使用 $w_i=t_i\,\texttt{sourceWeight}_i/\texttt{candidate.Pdf}_i$ 更新像素蓄水池。均匀选灯时，`sourceWeight` 是选灯概率的倒数。格内局部光的 $\texttt{sourceWeight}_i/\texttt{candidate.Pdf}_i$ 等于 $W_{\mathrm{cell}}/(P_{\mathrm{local}}p_{\mathrm{shape}})$。几何灯的 `candidate.Pdf` 仍含均匀抽三角形的 $1/T_l$，因此格内路径把 `sourceWeight` 除以 $T_l$，留下指定三角形后的条件 PDF。 [候选来源校正](../Engine/Asset/Shaders/Lighting/DirectLighting.hlsl#L47) · [像素评分](../Engine/Asset/Shaders/Lighting/DirectLighting.hlsl#L102)
+
+蓄水池保留候选权重之和 $S$、获选样本 $Y$、它的 `targetOverPdf` 和已计算的 BRDF。只对 $Y$ 执行显式光源的可见性查询，将实际贡献乘以 $S/(4t_Y)$。GGX 反射采样继续独立执行，镜面贡献沿用已有的 MIS 权重。像素蓄水池暂存在着色器局部变量中，供当前像素着色。 [像素权重归一化](../Engine/Asset/Shaders/Lighting/DirectLighting.hlsl#L121) · [直接光着色](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L68)

@@ -66,26 +66,17 @@ bool TraceDirectLightingMeshVisibility(GeometrySurface surface, LightSample ligh
 }
 
 DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSample lightSample, float lightSampleWeight,
+    float3 V, LightSample lightSample, BRDFResult brdf, float lightSampleWeight,
     RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
 {
     DirectLightingSample result = (DirectLightingSample)0;
     history = (DirectLightingSampleHistory)0;
     history.Location.LightSlotId = INVALID_LIGHT_SLOT;
-    if (!(lightSampleWeight > 0.0 && lightSample.Pdf > 0.0))
+    if (!(lightSampleWeight > 0.0))
     {
         return result;
     }
     history.Location = lightSample.Location;
-    if (!any(shadowOriginOffset != 0.0) && dot(surface.WorldGeometricNormal, lightSample.Direction) <= 0.0)
-    {
-        return result;
-    }
-    const BRDFResult brdf = EvaluateRayTracingBRDF(material, V, lightSample.Direction);
-    if (!any(brdf.Diffuse + brdf.Specular > 0.0) || !any(lightSample.Radiance > 0.0))
-    {
-        return result;
-    }
     RayDesc shadowRay;
     if (MakeSampledLightShadowRay(surface, lightSample, settings, shadowOriginOffset, shadowRay))
     {
@@ -204,12 +195,12 @@ DirectLightingSample EvaluateDirectLightingGGXSample(GeometrySurface surface, Ra
 // context.WorldPosition must equal surface.WorldPosition before shadow offsets.
 // Settings require 0 < RayBias < MaxDistance.
 DirectLightingEstimate EvaluateDirectLightingMIS(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, LightSample selectedLight, float lightSampleWeight,
+    float3 V, LightSamplingContext context, LightSample selectedLight, BRDFResult lightBrdf, float lightSampleWeight,
     float2 ggxRandomSample, SamplerState materialSampler,
     RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
 {
     const DirectLightingSample lightSample = EvaluateDirectLightingLightSample(surface, material, V,
-        selectedLight, lightSampleWeight, settings, shadowOriginOffset, history);
+        selectedLight, lightBrdf, lightSampleWeight, settings, shadowOriginOffset, history);
     const DirectLightingSample ggxSample = EvaluateDirectLightingGGXSample(surface, material, V, context,
         ggxRandomSample, materialSampler, settings, shadowOriginOffset);
     DirectLightingEstimate result;
