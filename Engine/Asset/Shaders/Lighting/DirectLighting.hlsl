@@ -4,6 +4,7 @@
 #include <Shaders/Lib/DeferredShadingCommon.hlsli>
 #include <Shaders/Lib/Velocity.hlsli>
 #include <Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli>
+#include <Shaders/Lib/Sample/ReGIROnion.hlsli>
 #include <Shaders/Lib/Sample/SobolBurley.hlsli>
 #include "DirectLightingSignal.hlsli"
 
@@ -11,6 +12,7 @@ struct ScopeParameters
 {
     uint viewIndex;
     uint lightingReady;
+    uint reGIRSlotsPerCell;
 };
 #include <Shaders/ScopeBindings.hlsli>
 
@@ -21,7 +23,59 @@ Texture2D         g_Depth                     : register(t3, space2);
 Texture2D<float2> g_Velocity                  : register(t4, space2);
 Texture2D         g_GBufferGeometricNormal    : register(t5, space2);
 Texture2D<float4> g_GBufferShadowOriginOffset : register(t6, space2);
+StructuredBuffer<ReGIRLightSlot> g_ReGIRLightSlots : register(t7, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
+
+// Returns the contribution multiplier before division by LightSample.Pdf.
+float SampleDirectLight(LightSamplingContext context, float4 randomSample, out LightSample lightSample)
+{
+    const uint lightCount = g_ActiveLocalLightCount + g_DirectionalLightCount;
+    // Keep the same pool probabilities as uniform selection over both lists.
+    if (randomSample.x * float(lightCount) < float(g_ActiveLocalLightCount))
+    {
+        const int cellIndex = ReGIRWorldToCell(context.WorldPosition);
+        if (cellIndex >= 0)
+        {
+            const uint slotsPerCell = g_Scope.reGIRSlotsPerCell;
+            const uint index = min(uint(randomSample.y * float(slotsPerCell)), slotsPerCell - 1u);
+            const ReGIRLightSlot slot = g_ReGIRLightSlots[uint(cellIndex) * slotsPerCell + index];
+            lightSample = (LightSample)0;
+            if (slot.lightSlotId == INVALID_LIGHT_SLOT)
+            {
+                return 0.0;
+            }
+
+            const float poolWeight = float(lightCount) / float(g_ActiveLocalLightCount);
+            const float lightWeight = poolWeight * slot.weight;
+            LightSampleLocation location;
+            location.LightSlotId = slot.lightSlotId;
+            location.PrimitiveIndex = slot.primitiveIndex;
+            location.Coordinates = randomSample.zw;
+            const LightData data = GetLight(slot.lightSlotId);
+            if (data.type == LIGHT_TYPE_EMISSIVE_MESH)
+            {
+                const EmissiveLightData light = DecodeEmissiveLight(data);
+                location.Coordinates = SampleUniformTriangle(randomSample.zw);
+                if (!ReconstructEmissiveMeshSample(context, location, light, g_MaterialSampler, lightSample))
+                {
+                    return 0.0;
+                }
+                // The slot already accounts for the triangle draw. Cancel 1/T in
+                // LightSample.Pdf here so history keeps its original PDF convention.
+                return lightWeight / float(light.geometry.TriangleCount);
+            }
+            return ReconstructAnalyticLightSample(context, location, DecodeAnalyticLight(data), lightSample)
+                ? lightWeight : 0.0;
+        }
+    }
+
+    float selectionPmf;
+    if (!SampleUniformLight(context, randomSample, g_MaterialSampler, lightSample, selectionPmf))
+    {
+        return 0.0;
+    }
+    return rcp(selectionPmf);
+}
 
 struct VSOutput
 {
@@ -100,9 +154,11 @@ PSOutput PSMain(VSOutput input)
     const float4 lightRandomSample = SobolBurley4D(view.frameNumber, 0u, seed);
     const float2 ggxRandomSample = SobolBurley2D(view.frameNumber, 1u, seed);
     const float3 shadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz;
+    LightSample lightSample;
+    const float lightSampleWeight = SampleDirectLight(context, lightRandomSample, lightSample);
     DirectLightingSampleHistory sampleHistory;
     const DirectLightingEstimate lighting = EvaluateDirectLightingMIS(surface, material, V, context,
-        lightRandomSample, ggxRandomSample, g_MaterialSampler, settings, shadowOriginOffset, sampleHistory);
+        lightSample, lightSampleWeight, ggxRandomSample, g_MaterialSampler, settings, shadowOriginOffset, sampleHistory);
     if (sampleHistory.Location.LightSlotId != INVALID_LIGHT_SLOT)
     {
         output.SampleIdentity = uint2(sampleHistory.Location.LightSlotId + 1u, sampleHistory.Location.PrimitiveIndex);

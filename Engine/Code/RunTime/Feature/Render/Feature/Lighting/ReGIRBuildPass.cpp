@@ -16,7 +16,7 @@ namespace Spark::Render
     {
         constexpr uint32_t SlotsPerCell = 64;
         constexpr uint32_t BuildSampleCount = 8;
-        // ReGIRLightSlot in ReGIRBuild.hlsl.
+        // ReGIRLightSlot in ReGIRParameters.hlsli.
         constexpr uint32_t LightSlotStride = 2 * sizeof(uint32_t) + sizeof(float);
     }
 

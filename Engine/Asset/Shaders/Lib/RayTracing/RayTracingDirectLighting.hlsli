@@ -66,15 +66,13 @@ bool TraceDirectLightingMeshVisibility(GeometrySurface surface, LightSample ligh
 }
 
 DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, float4 randomSample, SamplerState materialSampler,
+    float3 V, LightSample lightSample, float lightSampleWeight,
     RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
 {
     DirectLightingSample result = (DirectLightingSample)0;
     history = (DirectLightingSampleHistory)0;
     history.Location.LightSlotId = INVALID_LIGHT_SLOT;
-    LightSample lightSample;
-    float selectionPmf;
-    if (!SampleUniformLight(context, randomSample, materialSampler, lightSample, selectionPmf))
+    if (!(lightSampleWeight > 0.0 && lightSample.Pdf > 0.0))
     {
         return result;
     }
@@ -85,11 +83,6 @@ DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, 
     }
     const BRDFResult brdf = EvaluateRayTracingBRDF(material, V, lightSample.Direction);
     if (!any(brdf.Diffuse + brdf.Specular > 0.0) || !any(lightSample.Radiance > 0.0))
-    {
-        return result;
-    }
-    const float lightPdf = selectionPmf * lightSample.Pdf;
-    if (lightPdf <= 0.0)
     {
         return result;
     }
@@ -107,13 +100,11 @@ DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, 
     }
     result.HitDistance = lightSample.IsInfinite ? settings.MaxDistance : lightSample.Distance;
 
-    // Diffuse has no competing GGX estimate. BRDFResult already includes NoL.
-    const float3 incident = lightSample.Radiance / lightPdf;
-    result.Diffuse = brdf.Diffuse * incident;
-
-    // Retest the same light location with its conditional PDF. Selection PMF
-    // and MIS weights belong to the shaded output and are omitted from history.
+    // Keep the cached sample in the same measure as history reconstruction.
     const float3 sampleIncident = lightSample.Radiance / lightSample.Pdf;
+    const float3 incident = lightSampleWeight * sampleIncident;
+    // Diffuse has no competing GGX estimate. BRDFResult already includes NoL.
+    result.Diffuse = brdf.Diffuse * incident;
     history.Luminance.x = LuminanceRec709(brdf.Diffuse * sampleIncident);
     if (!any(brdf.Specular > 0.0))
     {
@@ -127,14 +118,18 @@ DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, 
         }
     }
     history.Luminance.y = LuminanceRec709(brdf.Specular * sampleIncident);
-    float ggxPdf = 0.0;
+    float weight = 1.0;
     if (SupportsDirectLightingGGXSample(lightSample, settings))
     {
-        ggxPdf = EvaluateGGXReflectionPdfV3(material.WorldNormal, V, lightSample.Direction,
+        const float ggxPdf = EvaluateGGXReflectionPdfV3(material.WorldNormal, V, lightSample.Direction,
             material.Inputs.Roughness);
+        // Use the uniform proposal as a common heuristic so both techniques'
+        // weights sum to one at the same emitter location. The actual light
+        // sampling correction is already included in incident.
+        const float lightPdf = lightSample.Pdf * rcp(float(g_ActiveLocalLightCount + g_DirectionalLightCount));
+        weight = MISPowerHeuristic(lightPdf, ggxPdf);
     }
-    const float weight = MISPowerHeuristic(lightPdf, ggxPdf);
-    result.Specular = brdf.Specular * lightSample.Radiance * (weight / lightPdf);
+    result.Specular = brdf.Specular * incident * weight;
     return result;
 }
 
@@ -204,17 +199,17 @@ DirectLightingSample EvaluateDirectLightingGGXSample(GeometrySurface surface, Ra
     return result;
 }
 
-// Caller supplies independent uniform random dimensions for light selection/shape
-// and GGX VNDF. Sum the two specular estimates without dividing by two.
+// Sum the two specular estimates without dividing by two.
 // No diffuse GGX estimate.
 // context.WorldPosition must equal surface.WorldPosition before shadow offsets.
 // Settings require 0 < RayBias < MaxDistance.
 DirectLightingEstimate EvaluateDirectLightingMIS(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, float4 lightRandomSample, float2 ggxRandomSample, SamplerState materialSampler,
+    float3 V, LightSamplingContext context, LightSample selectedLight, float lightSampleWeight,
+    float2 ggxRandomSample, SamplerState materialSampler,
     RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
 {
-    const DirectLightingSample lightSample = EvaluateDirectLightingLightSample(surface, material, V, context,
-        lightRandomSample, materialSampler, settings, shadowOriginOffset, history);
+    const DirectLightingSample lightSample = EvaluateDirectLightingLightSample(surface, material, V,
+        selectedLight, lightSampleWeight, settings, shadowOriginOffset, history);
     const DirectLightingSample ggxSample = EvaluateDirectLightingGGXSample(surface, material, V, context,
         ggxRandomSample, materialSampler, settings, shadowOriginOffset);
     DirectLightingEstimate result;

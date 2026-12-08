@@ -41,4 +41,11 @@ struct ReGIRParameters
     ReGIROnionRing rings[52];
 };
 
+struct ReGIRLightSlot
+{
+    uint lightSlotId;
+    uint primitiveIndex; // Emissive meshes only.
+    float weight;
+};
+
 #endif // SPARK_LIB_REGIR_PARAMETERS_HLSLI

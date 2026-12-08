@@ -12,13 +12,6 @@ struct ScopeParameters
 
 #include <Shaders/ScopeBindings.hlsli>
 
-struct ReGIRLightSlot
-{
-    uint lightSlotId;
-    uint primitiveIndex; // Emissive meshes only.
-    float weight;
-};
-
 RWStructuredBuffer<ReGIRLightSlot> g_ReGIRLightSlots : register(u0, space2);
 
 // The largest cone cosine attained in the receiving sphere keeps a spot light
