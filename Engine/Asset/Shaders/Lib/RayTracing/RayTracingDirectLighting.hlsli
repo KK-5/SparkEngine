@@ -66,16 +66,15 @@ bool TraceDirectLightingMeshVisibility(GeometrySurface surface, LightSample ligh
 }
 
 DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, StructuredBuffer<float> weightTree, uint leafBase,
-    float4 randomSample, SamplerState materialSampler, RayTracingLightingSettings settings, float3 shadowOriginOffset,
-    out DirectLightingSampleHistory history)
+    float3 V, LightSamplingContext context, float4 randomSample, SamplerState materialSampler,
+    RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
 {
     DirectLightingSample result = (DirectLightingSample)0;
     history = (DirectLightingSampleHistory)0;
     history.Location.LightSlotId = INVALID_LIGHT_SLOT;
     LightSample lightSample;
     float selectionPmf;
-    if (!SampleLight(context, weightTree, leafBase, randomSample, materialSampler, lightSample, selectionPmf))
+    if (!SampleUniformLight(context, randomSample, materialSampler, lightSample, selectionPmf))
     {
         return result;
     }
@@ -142,16 +141,16 @@ DirectLightingSample EvaluateDirectLightingLightSample(GeometrySurface surface, 
 // One sampled direction may see several nonblocking analytic emitters. Every
 // emitter uses its own light-selection PMF and conditional solid-angle density.
 float3 EvaluateDirectLightingGGXContribution(float3 specular, float ggxPdf,
-    LightSamplingContext context, LightSample lightSample, StructuredBuffer<float> weightTree, uint leafBase)
+    LightSamplingContext context, LightSample lightSample)
 {
-    const float lightPdf = EvaluateLightPdf(context, lightSample.Location, weightTree, leafBase);
+    const float lightPdf = EvaluateUniformLightPdf(context, lightSample.Location);
     const float weight = MISPowerHeuristic(ggxPdf, lightPdf);
     return specular * lightSample.Radiance * (weight / ggxPdf);
 }
 
 DirectLightingSample EvaluateDirectLightingGGXSample(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, StructuredBuffer<float> weightTree, uint leafBase,
-    float2 randomSample, SamplerState materialSampler, RayTracingLightingSettings settings, float3 shadowOriginOffset)
+    float3 V, LightSamplingContext context, float2 randomSample, SamplerState materialSampler,
+    RayTracingLightingSettings settings, float3 shadowOriginOffset)
 {
     DirectLightingSample result = (DirectLightingSample)0;
     float3 direction;
@@ -183,7 +182,7 @@ DirectLightingSample EvaluateDirectLightingGGXSample(GeometrySurface surface, Ra
             if (TraceSampledLightVisibility(surface, meshSample, settings, shadowOriginOffset))
             {
                 result.Specular += EvaluateDirectLightingGGXContribution(
-                    brdf.Specular, ggxPdf, context, meshSample, weightTree, leafBase);
+                    brdf.Specular, ggxPdf, context, meshSample);
             }
         }
     }
@@ -199,7 +198,7 @@ DirectLightingSample EvaluateDirectLightingGGXSample(GeometrySurface surface, Ra
         settings, shadowOriginOffset, nextLightIndex, rectSample))
     {
         result.Specular += EvaluateDirectLightingGGXContribution(
-            brdf.Specular, ggxPdf, context, rectSample, weightTree, leafBase);
+            brdf.Specular, ggxPdf, context, rectSample);
         result.HitDistance = min(result.HitDistance, rectSample.Distance);
     }
     return result;
@@ -211,14 +210,13 @@ DirectLightingSample EvaluateDirectLightingGGXSample(GeometrySurface surface, Ra
 // context.WorldPosition must equal surface.WorldPosition before shadow offsets.
 // Settings require 0 < RayBias < MaxDistance.
 DirectLightingEstimate EvaluateDirectLightingMIS(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, StructuredBuffer<float> weightTree, uint leafBase,
-    float4 lightRandomSample, float2 ggxRandomSample, SamplerState materialSampler,
+    float3 V, LightSamplingContext context, float4 lightRandomSample, float2 ggxRandomSample, SamplerState materialSampler,
     RayTracingLightingSettings settings, float3 shadowOriginOffset, out DirectLightingSampleHistory history)
 {
     const DirectLightingSample lightSample = EvaluateDirectLightingLightSample(surface, material, V, context,
-        weightTree, leafBase, lightRandomSample, materialSampler, settings, shadowOriginOffset, history);
+        lightRandomSample, materialSampler, settings, shadowOriginOffset, history);
     const DirectLightingSample ggxSample = EvaluateDirectLightingGGXSample(surface, material, V, context,
-        weightTree, leafBase, ggxRandomSample, materialSampler, settings, shadowOriginOffset);
+        ggxRandomSample, materialSampler, settings, shadowOriginOffset);
     DirectLightingEstimate result;
     result.Diffuse = lightSample.Diffuse;
     result.Specular = lightSample.Specular + ggxSample.Specular;

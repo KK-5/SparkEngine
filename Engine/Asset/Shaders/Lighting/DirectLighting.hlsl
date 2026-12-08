@@ -11,7 +11,6 @@ struct ScopeParameters
 {
     uint viewIndex;
     uint lightingReady;
-    uint lightWeightTreeLeafBase;
 };
 #include <Shaders/ScopeBindings.hlsli>
 
@@ -22,7 +21,6 @@ Texture2D         g_Depth                     : register(t3, space2);
 Texture2D<float2> g_Velocity                  : register(t4, space2);
 Texture2D         g_GBufferGeometricNormal    : register(t5, space2);
 Texture2D<float4> g_GBufferShadowOriginOffset : register(t6, space2);
-StructuredBuffer<float> g_LightWeightTree    : register(t7, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
 
 struct VSOutput
@@ -104,8 +102,7 @@ PSOutput PSMain(VSOutput input)
     const float3 shadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz;
     DirectLightingSampleHistory sampleHistory;
     const DirectLightingEstimate lighting = EvaluateDirectLightingMIS(surface, material, V, context,
-        g_LightWeightTree, g_Scope.lightWeightTreeLeafBase, lightRandomSample, ggxRandomSample,
-        g_MaterialSampler, settings, shadowOriginOffset, sampleHistory);
+        lightRandomSample, ggxRandomSample, g_MaterialSampler, settings, shadowOriginOffset, sampleHistory);
     if (sampleHistory.Location.LightSlotId != INVALID_LIGHT_SLOT)
     {
         output.SampleIdentity = uint2(sampleHistory.Location.LightSlotId + 1u, sampleHistory.Location.PrimitiveIndex);
