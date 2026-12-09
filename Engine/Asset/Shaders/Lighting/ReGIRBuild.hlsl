@@ -3,6 +3,7 @@
 #include <Shaders/Lib/LightRadiance.hlsli>
 #include <Shaders/Lib/Sample/ReGIROnion.hlsli>
 #include <Shaders/Lib/Sample/SobolBurley.hlsli>
+#include <Shaders/Lib/Sample/WeightedReservoir.hlsli>
 
 struct ScopeParameters
 {
@@ -144,8 +145,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         }
 
         const float weight = target * inverseCandidatePdf;
-        weightSum += weight;
-        if (risRandom * weightSum < weight)
+        if (UpdateWeightedReservoir(weightSum, weight, risRandom))
         {
             slot.lightSlotId = lightSlotId;
             slot.primitiveIndex = primitiveIndex;

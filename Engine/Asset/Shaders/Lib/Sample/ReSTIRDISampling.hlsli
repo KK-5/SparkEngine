@@ -43,17 +43,6 @@ LightSamplingContext MakeDirectLightingSamplingContext(float3 worldPosition)
     return context;
 }
 
-RayDesc MakeDirectLightingReceiverRay(GeometrySurface surface, float3 direction,
-                                      RayTracingLightingSettings settings)
-{
-    RayDesc ray;
-    ray.Origin = surface.WorldPosition;
-    ray.Direction = direction;
-    ray.TMin = settings.RayBias;
-    ray.TMax = settings.MaxDistance;
-    return ray;
-}
-
 bool SupportSampleDirectLightWithBrdf(LightSample light, RayTracingLightingSettings settings)
 {
     return light.Type == LIGHT_TYPE_EMISSIVE_MESH

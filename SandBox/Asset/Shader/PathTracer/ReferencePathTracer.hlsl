@@ -1,5 +1,5 @@
 #include <Shaders/ViewBindings.hlsli>
-#include <Shaders/Lib/RayTracing/RayTracingLighting.hlsli>
+#include <Shaders/Lib/RayTracing/RayTracingNEE.hlsli>
 #include <Shaders/Lib/Sample/SobolBurley.hlsli>
 
 struct ScopeParameters
