@@ -11,6 +11,7 @@
 static const uint kDirectLocalLightSamples = 8u;
 static const uint kDirectInfiniteLightSamples = 1u;
 static const uint kDirectBrdfSamples = 1u;
+static const uint kReGIRJitterDimension = kDirectLocalLightSamples + kDirectInfiniteLightSamples + kDirectBrdfSamples;
 
 struct DirectLightingSurface
 {
@@ -136,7 +137,9 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
     // that denominator before streaming so the reservoir sums all techniques.
     if (g_ActiveLocalLightCount > 0u)
     {
-        const int cellIndex = ReGIRWorldToCell(context.WorldPosition);
+        const float3 jitter = SobolBurley3D(sequence.FrameNumber, kReGIRJitterDimension, sequence.Seed) - 0.5;
+        const float3 lookupPosition = context.WorldPosition + jitter * ReGIRGetJitterScale(context.WorldPosition);
+        const int cellIndex = ReGIRWorldToCell(lookupPosition);
         [loop]
         for (uint i = 0u; i < kDirectLocalLightSamples; ++i)
         {

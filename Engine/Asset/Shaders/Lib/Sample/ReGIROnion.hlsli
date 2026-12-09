@@ -4,6 +4,17 @@
 #include <Shaders/SceneBindings.hlsli>
 #include <Shaders/Lib/BRDF/Constants.hlsli>
 
+static const float kReGIRSamplingJitter = 1.0;
+
+float ReGIRGetJitterScale(float3 worldPosition)
+{
+    const float baseRadius = g_ReGIRParams[0].baseRadius;
+    const float distanceToCenter = length(worldPosition - g_ReGIRParams[0].center) / baseRadius;
+    const float cubicRootScale = pow(distanceToCenter, 1.0 / 3.0) * g_ReGIRParams[0].jitterCubicRootFactor;
+    const float linearScale = distanceToCenter * g_ReGIRParams[0].jitterLinearFactor;
+    return max(1.0, max(cubicRootScale, linearScale)) * baseRadius * kReGIRSamplingJitter;
+}
+
 // Uses the same radial layers and alternating azimuth offsets as RTXDI Onion.
 // https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/ReGIR/ReGIRSampling.hlsli#L68-L193
 int ReGIRWorldToCell(float3 worldPosition)

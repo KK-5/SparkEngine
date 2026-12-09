@@ -54,7 +54,8 @@ namespace Spark::Render
 
         uint32_t m_layerGroupCount = 0;
         uint32_t m_cellCount = 0;
-        eastl::array<uint32_t, 2> m_padding{};
+        float    m_jitterCubicRootFactor = 0.0f;
+        float    m_jitterLinearFactor = 0.0f;
 
         eastl::array<ReGIROnionLayerGroup, MaxReGIRLayerGroups> m_layerGroups{};
         eastl::array<ReGIROnionRing, MaxReGIRRings> m_rings{};
@@ -63,6 +64,8 @@ namespace Spark::Render
     static_assert(sizeof(ReGIROnionLayerGroup) == 48);
     static_assert(sizeof(ReGIROnionRing) == 16);
     static_assert(offsetof(ReGIRParameters, m_baseRadius) == 12
+        && offsetof(ReGIRParameters, m_jitterCubicRootFactor) == 24
+        && offsetof(ReGIRParameters, m_jitterLinearFactor) == 28
         && offsetof(ReGIRParameters, m_layerGroups) == 32
         && offsetof(ReGIRParameters, m_rings) == 416
         && sizeof(ReGIRParameters) == 1248);

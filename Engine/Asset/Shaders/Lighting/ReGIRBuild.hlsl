@@ -115,6 +115,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float3 cellCenter;
     float cellRadius;
     ReGIRGetCellVolume(int(cellIndex), cellCenter, cellRadius);
+    cellRadius *= 1.0 + kReGIRSamplingJitter;
 
     const uint seed = SobolBurleyHash(g_SceneFrameNumber);
     uint randomIndex = 3u * g_Scope.buildSampleCount * slotIndex;

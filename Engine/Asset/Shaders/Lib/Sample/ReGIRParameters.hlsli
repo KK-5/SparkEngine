@@ -35,7 +35,8 @@ struct ReGIRParameters
 
     uint  layerGroupCount;
     uint  cellCount;
-    uint2 padding;
+    float jitterCubicRootFactor;
+    float jitterLinearFactor;
 
     ReGIROnionLayerGroup layerGroups[8];
     ReGIROnionRing rings[52];

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <EASTL/algorithm.h>
+#include <EASTL/sort.h>
 #include <Math/MathUtils.h>
 
 #include <View/MainView.h>
@@ -18,6 +19,48 @@ namespace Spark::Render
         constexpr float BaseRadius = 0.5f;
         constexpr uint32_t DetailLayers = 5;
         constexpr uint32_t CoverageLayers = 10;
+
+        void FitOnionJitterCurve(ReGIRParameters& parameters)
+        {
+            // Fit the RTXDI curve in units of the central cell radius.
+            eastl::array<float, DetailLayers - 1> cubicRootFactors{};
+            for (uint32_t groupIndex = 0; groupIndex < DetailLayers; ++groupIndex)
+            {
+                const auto& group = parameters.m_layerGroups[groupIndex];
+                const float innerRadius = group.m_innerRadius / parameters.m_baseRadius;
+                const float outerRadius = innerRadius * group.m_radiusScale;
+                const float middleRadius = 0.5f * (innerRadius + outerRadius);
+                const float halfElevationStep = 0.5f * group.m_elevationStep;
+
+                float maxCellRadius = 0.0f;
+                for (uint32_t latitude = 0; latitude < group.m_ringCount; ++latitude)
+                {
+                    const float elevation = static_cast<float>(latitude) * group.m_elevationStep;
+                    const float cornerElevation = latitude == 0 ? halfElevationStep : elevation - halfElevationStep;
+                    // The jitter fit measures a full azimuth step.
+                    const float cornerAzimuth = parameters.m_rings[group.m_firstRing + latitude].m_azimuthStep;
+                    const float cornerHorizontal = outerRadius * Math::Cos(cornerElevation);
+                    const Math::Vector3 center(middleRadius * Math::Cos(elevation),
+                        middleRadius * Math::Sin(elevation), 0.0f);
+                    const Math::Vector3 corner(cornerHorizontal * Math::Cos(cornerAzimuth),
+                        outerRadius * Math::Sin(cornerElevation), cornerHorizontal * Math::Sin(cornerAzimuth));
+                    maxCellRadius = eastl::max(maxCellRadius, Math::Distance(center, corner));
+                }
+
+                if (groupIndex < DetailLayers - 1)
+                {
+                    cubicRootFactors[groupIndex] = maxCellRadius / Math::Pow(middleRadius, 1.0f / 3.0f);
+                }
+                else
+                {
+                    // The outer shells are scaled copies, so this ratio is the same for each.
+                    parameters.m_jitterLinearFactor = maxCellRadius / middleRadius;
+                }
+            }
+
+            eastl::sort(cubicRootFactors.begin(), cubicRootFactors.end());
+            parameters.m_jitterCubicRootFactor = cubicRootFactors[cubicRootFactors.size() / 2];
+        }
 
         ReGIRParameters BuildOnionLayout()
         {
@@ -69,6 +112,7 @@ namespace Spark::Render
                 parameters.m_cellCount += group.m_cellsPerShell * shellCount;
                 innerRadius = outerRadius;
             }
+            FitOnionJitterCurve(parameters);
             return parameters;
         }
     }
