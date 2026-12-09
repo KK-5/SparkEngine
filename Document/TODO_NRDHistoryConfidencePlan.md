@@ -20,7 +20,7 @@ Spark 当前给 RELAX 的 diffuse 和 specular 绑定同一张值为 `1` 的置�
 
 - 方向光、点光、聚光和矩形灯的实体通过 `LightSlot` 持有稳定槽位。设备端 `g_Lights` 是持久的 `DeviceArray`，每槽的 `LightRecord` 保存当前与上一帧的 `LightData`。`GetLightBySlot(slot, previousFrame)` 按同一个槽号读取两帧。GPU 类型值 `0` 表示 `Invalid`，有效灯光类型从 `1` 开始。 [灯光组件](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBinding.h) · [GPU 记录](../Engine/Asset/Shaders/LightData.hlsli) · [读取接口](../Engine/Asset/Shaders/SceneBindings.hlsli)
 - 新灯的上一帧记录从 `Invalid` 开始。删灯当帧，`RemovedLightSlot` 暂存槽号和最后一份参数，灯光更新将该槽的当前记录写为 `Invalid`，上一帧保留最后一份有效参数。移除 `LightSlot` 后，槽位从当帧进入延迟回收，临时组件在同一次更新结束时清理。相邻两帧的样本可以直接记录槽号，回收延迟覆盖这一引用窗口。 [槽位更新](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp)
-- `g_LightSlotCount` 是当前最高活动槽号加一，无活动灯时为零。权重树的场景灯叶子直接对应槽号，空槽权重为零，自发光实例叶子排在场景灯槽区间之后。矩形灯求交直接扫描场景灯槽，只处理矩形灯。 [权重树](../Engine/Asset/Shaders/Lighting/LightWeightTree.hlsl) · [矩形灯求交](../Engine/Asset/Shaders/Lib/Sample/LightIntersection.hlsli)
+- `g_LightSlotCount` 是当前最高活动槽号加一，无活动灯时为零。权重树的场景灯叶子直接对应槽号，空槽权重为零，自发光实例叶子排在场景灯槽区间之后。当时的矩形灯求交直接扫描场景灯槽。 [权重树](../Engine/Asset/Shaders/Lighting/LightWeightTree.hlsl) · [旧矩形灯求交方案](TODO_DirectLightingMISPlan.md)
 - `DeviceArray::GetInitializationRanges()` 提供本次需要初始化的合并字节区间。`SceneLightPageClear` 在 Graphics 队列用 RenderGraph 的 `FillBuffer` 清零这些区间，随后 `SceneLightUpdate` 用 `ElementUpdate.hlsl` 写入变更记录。清零和更新通过同一个 buffer 的写入依赖排序。 [区间接口](../Engine/Code/RunTime/Feature/Render/Binding/DeviceArray.h) · [灯光更新 pass](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp) · [FillBuffer](../Engine/Code/RunTime/Feature/Render/RenderGraph/PassScopes.h)
 
 ### 自发光网格与解析灯共用光源表（设计）
@@ -49,7 +49,7 @@ C++ 按固定偏移打包，初始化所有上传字节，并用 `sizeof` 和 `o
 
 - 材质和几何准备好后，`InstanceBindingSystem` 识别可采样的发光实例，`SceneBindingSystem` 为它分配或沿用光源槽。实例上传前，用 `InstanceData` 的一个 padding 字段存本帧 `LightSlotId`，以 `UINT32_MAX` 表示实例没有光源槽。GGX 命中后用 `InstanceID` 读取该槽号，再按槽查权重树叶子。 [发光实例判定](../Engine/Code/RunTime/Feature/Render/Binding/Instance/InstanceBindingSystem.cpp) · [实例数据](../Engine/Code/RunTime/Feature/Render/Binding/Instance/InstanceData.h) · [GGX 命中后的光源 PDF](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingLighting.hlsli)
 - 活动槽先执行 `previous = current`，再写本帧状态。新光源的 `previous.type` 为 `Invalid`。关灯或删除当帧将 `current.type` 写为 `Invalid`，`previous` 保留上一帧的有效值。槽位和历史引用的几何分配、纹理及描述符留到相邻帧的 GPU 读取完成后再回收。历史样本只用于相邻的有效帧，查找时允许访问刚删除且已经超出本帧 `g_LightSlotCount` 的槽。 [槽位更新](../Engine/Code/RunTime/Feature/Render/Binding/Scene/SceneBindingSystem.cpp) · [历史读取接口](../Engine/Asset/Shaders/SceneBindings.hlsli)
-- 权重树按 `g_Lights` 槽号建叶子，只用 `current` 估算权重，`Invalid` 槽权重为零。迁移完成后移除 `g_EmissiveInstanceIDs`。第一版的矩形灯求交继续遍历当前槽范围并筛选矩形灯。 [权重树](../Engine/Asset/Shaders/Lighting/LightWeightTree.hlsl) · [矩形灯求交](../Engine/Asset/Shaders/Lib/Sample/LightIntersection.hlsli)
+- 权重树按 `g_Lights` 槽号建叶子，只用 `current` 估算权重，`Invalid` 槽权重为零。迁移完成后移除 `g_EmissiveInstanceIDs`。第一版的矩形灯求交继续遍历当前槽范围并筛选矩形灯。 [权重树](../Engine/Asset/Shaders/Lighting/LightWeightTree.hlsl) · [旧矩形灯求交方案](TODO_DirectLightingMISPlan.md)
 - 网格样本保存光源槽号、三角形索引和重心坐标。复测从目标帧的 `LightData` 取几何快照和变换，重建采样点和 UV，再用该帧的发光颜色、强度和纹理求值。两帧可共享静态顶点、索引和发光纹理。第一版在发光纹理版本变化、几何拓扑无法对应或历史资源不可读时跳过该探针。确认目标帧光源已关闭或删除时，目标帧贡献按零处理。 [当前网格采样](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli) · [发光求值](../Engine/Asset/Shaders/Material/MaterialTemplate.hlsli) · [材质贴图生命周期](../Engine/Code/RunTime/Feature/Render/Material/MaterialTextureSystem.cpp)
 
 ## 3. 表面配对和光源样本历史

@@ -5,7 +5,6 @@
 
 #include <Shaders/Lib/RayTracing/RayTracingSurface.hlsli>
 #include <Shaders/Lib/Sample/LightSampling.hlsli>
-#include <Shaders/Lib/Sample/LightIntersection.hlsli>
 #include <Shaders/Lib/Sample/MIS.hlsli>
 
 struct RayTracingLightingSettings
@@ -67,50 +66,6 @@ bool TraceSampledLightVisibility(GeometrySurface surface, LightSample lightSampl
         return true;
     }
     return TraceOpaqueVisibility(shadowRay, settings.InstanceMask);
-}
-
-bool TraceSampledLightVisibility(GeometrySurface surface, LightSample lightSample,
-                                 RayTracingLightingSettings settings)
-{
-    return TraceSampledLightVisibility(surface, lightSample, settings, float3(0.0, 0.0, 0.0));
-}
-
-// ray.Origin, context.WorldPosition and surface.WorldPosition are the original
-// receiver; ray.Direction is the sampled unit direction. Enumerates every visible
-// emitting rectangle, not just the nearest one. Its interval must not be clipped
-// by a scene hit: a rectangle with CastShadow == false remains visible behind it.
-bool QueryNextVisibleRectLight(GeometrySurface surface, LightSamplingContext context, RayDesc ray,
-                               SamplerState materialSampler, RayTracingLightingSettings settings,
-                               float3 shadowOriginOffset, inout uint nextLightIndex,
-                               out LightSample lightSample)
-{
-    lightSample = (LightSample)0;
-    LightSampleLocation location;
-    float hitT;
-    [loop]
-    while (FindNextRectLightIntersection(ray, nextLightIndex, location, hitT))
-    {
-        LightSample candidate;
-        if (!ReconstructLightSample(context, location, GetLight(location.LightSlotId), materialSampler, candidate))
-        {
-            continue;
-        }
-        if (!any(candidate.Radiance > 0.0))
-        {
-            continue;
-        }
-        // Re-aim the corrected visibility ray at this exact light-surface point,
-        // as NEE does. No offset is applied to its BRDF direction or sampling PDF.
-        if (!TraceSampledLightVisibility(surface, candidate, settings, shadowOriginOffset))
-        {
-            continue;
-        }
-        // Discovery does not opt an integrator into rectangle MIS. The estimator
-        // must actually allocate the matching BRDF technique before using it.
-        lightSample = candidate;
-        return true;
-    }
-    return false;
 }
 
 LightSampleLocation MakeEmissiveLightSampleLocation(RayTracingHit hit, uint lightSlotId)

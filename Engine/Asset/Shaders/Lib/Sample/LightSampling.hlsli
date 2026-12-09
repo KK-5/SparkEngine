@@ -366,46 +366,6 @@ bool SampleLight(LightSamplingContext context, StructuredBuffer<float> weightTre
     return SampleSelectedLight(context, lightSlotId, randomSample.yzw, materialSampler, lightSample);
 }
 
-// Treat the local and directional lists as one range with equal mass per light.
-bool SampleUniformLight(LightSamplingContext context, float4 randomSample, SamplerState materialSampler,
-                        out LightSample lightSample, out float selectionPmf)
-{
-    const uint lightCount = g_ActiveLocalLightCount + g_DirectionalLightCount;
-    if (lightCount == 0u)
-    {
-        lightSample = (LightSample)0;
-        selectionPmf = 0.0;
-        return false;
-    }
-
-    const uint index = min(uint(randomSample.x * float(lightCount)), lightCount - 1u);
-    uint lightSlotId;
-    if (index < g_ActiveLocalLightCount)
-    {
-        lightSlotId = g_ActiveLocalLightSlots[index];
-    }
-    else
-    {
-        lightSlotId = g_DirectionalLightSlots[index - g_ActiveLocalLightCount];
-    }
-    selectionPmf = rcp(float(lightCount));
-    return SampleSelectedLight(context, lightSlotId, randomSample.yzw, materialSampler, lightSample);
-}
-
-float EvaluateUniformLightPdf(LightSamplingContext context, LightSampleLocation location)
-{
-    const uint lightCount = g_ActiveLocalLightCount + g_DirectionalLightCount;
-    if (lightCount == 0u || location.LightSlotId >= g_LightSlotCount)
-    {
-        return 0.0;
-    }
-
-    // Every current analytic or emissive light belongs to exactly one list.
-    // EvaluateLightSamplePdf returns zero for invalid slots and delta lights.
-    const float selectionPmf = rcp(float(lightCount));
-    return selectionPmf * EvaluateLightSamplePdf(context, location, GetLight(location.LightSlotId));
-}
-
 // Visibility, ray offsets, BRDFs and integration belong to the caller. Rect lights
 // in g_Lights are not automatically intersectable geometry: only use a competing
 // BSDF-hit MIS PDF when that technique can actually hit the same emitter. Do not

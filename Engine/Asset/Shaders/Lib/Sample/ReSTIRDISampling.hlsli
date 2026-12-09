@@ -106,7 +106,7 @@ float2 DirectLightBrdfMisWeights(LightSample light, float brdfPdf)
     return MISBalanceHeuristic(densities);
 }
 
-void StreamDirectLightCandidate(DirectLightingSurface surface, LightSample candidate,
+void StreamRISCandidate(DirectLightingSurface surface, LightSample candidate,
     float contributionScale, float randomSample, bool testGeometricNormal, bool foundByBrdf,
     inout float weightSum, inout float selectedTarget, inout WeightedDirectLightSample selected)
 {
@@ -168,7 +168,7 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
             }
             const float scale = (sourceWeight / float(kDirectLocalLightSamples)) * misWeight / light.Pdf;
             const float reservoirRandom = SobolBurley1D(sequence.FrameNumber, i, sequence.Seed);
-            StreamDirectLightCandidate(surface, light, scale, reservoirRandom,
+            StreamRISCandidate(surface, light, scale, reservoirRandom,
                 testGeometricNormal, false, weightSum, selectedTarget, selected);
         }
     }
@@ -189,7 +189,7 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
             }
             const float scale = (float(g_DirectionalLightCount) / float(kDirectInfiniteLightSamples)) / light.Pdf;
             const float reservoirRandom = SobolBurley1D(sequence.FrameNumber, dimension, sequence.Seed);
-            StreamDirectLightCandidate(surface, light, scale, reservoirRandom,
+            StreamRISCandidate(surface, light, scale, reservoirRandom,
                 testGeometricNormal, false, weightSum, selectedTarget, selected);
         }
     }
@@ -221,7 +221,7 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
         const float misWeight = DirectLightBrdfMisWeights(light, brdfSample.Pdf).y;
         const float scale = misWeight / (float(kDirectBrdfSamples) * brdfSample.Pdf);
         const float reservoirRandom = SobolBurley1D(sequence.FrameNumber, dimension, sequence.Seed);
-        StreamDirectLightCandidate(surface, light, scale, reservoirRandom,
+        StreamRISCandidate(surface, light, scale, reservoirRandom,
             testGeometricNormal, true, weightSum, selectedTarget, selected);
     }
 
