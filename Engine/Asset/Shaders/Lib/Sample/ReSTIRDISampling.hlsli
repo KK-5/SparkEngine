@@ -4,6 +4,7 @@
 #include <Shaders/Lib/Color.hlsli>
 #include <Shaders/Lib/RayTracing/RayTracingLighting.hlsli>
 #include <Shaders/Lib/Sample/MIS.hlsli>
+#include <Shaders/Lib/Sample/MurmurHash3.hlsli>
 #include <Shaders/Lib/Sample/ReGIROnion.hlsli>
 #include <Shaders/Lib/Sample/SobolBurley.hlsli>
 #include <Shaders/Lib/Sample/WeightedReservoir.hlsli>
@@ -140,11 +141,18 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
         const float3 jitter = SobolBurley3D(sequence.FrameNumber, kReGIRJitterDimension, sequence.Seed) - 0.5;
         const float3 lookupPosition = context.WorldPosition + jitter * ReGIRGetJitterScale(context.WorldPosition);
         const int cellIndex = ReGIRWorldToCell(lookupPosition);
+        const uint localRandomSeed = sequence.Seed + sequence.FrameNumber;
         [loop]
         for (uint i = 0u; i < kDirectLocalLightSamples; ++i)
         {
+            // Reserve an index for triangle selection even when the cell has already chosen it.
+            const uint randomIndex = 1u + 5u * i;
+            const float4 randomSample = float4(
+                MurmurHash3Random(localRandomSeed, randomIndex),
+                cellIndex < 0 ? MurmurHash3Random(localRandomSeed, randomIndex + 1u) : 0.0,
+                MurmurHash3Random(localRandomSeed, randomIndex + 2u),
+                MurmurHash3Random(localRandomSeed, randomIndex + 3u));
             LightSample light;
-            const float4 randomSample = SobolBurley4D(sequence.FrameNumber, i, sequence.Seed);
             const float sourceWeight = SampleDirectLocalLight(context, cellIndex, randomSample,
                 lightSlots, slotsPerCell, materialSampler, light);
             if (!(sourceWeight > 0.0 && light.Pdf > 0.0))
@@ -159,7 +167,7 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
                 misWeight = DirectLightBrdfMisWeights(light, brdfPdf).x;
             }
             const float scale = (sourceWeight / float(kDirectLocalLightSamples)) * misWeight / light.Pdf;
-            const float reservoirRandom = SobolBurley1D(sequence.FrameNumber, i, sequence.Seed);
+            const float reservoirRandom = MurmurHash3Random(localRandomSeed, randomIndex + 4u);
             StreamRISCandidate(surface, light, scale, reservoirRandom,
                 testGeometricNormal, false, weightSum, selectedTarget, selected);
         }
