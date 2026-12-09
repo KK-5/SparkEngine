@@ -1,6 +1,7 @@
 #include "ModelAssetLoader.h"
 
 #include <filesystem>
+#include <string_view>
 
 #include <Resource/AssetBuildContext.h>
 #include <VFS/FileSystem.h>
@@ -19,6 +20,108 @@ namespace Spark::Resource
         static constexpr uint32_t StrideFloat3 = 3 * sizeof(float);
         static constexpr uint32_t StrideFloat4 = 4 * sizeof(float);
         static constexpr uint32_t StrideFloat2 = 2 * sizeof(float);
+
+        // ---- glTF extension policy ----
+        //
+        // Extensions sit in two independent layers:
+        //
+        //   kParsedGltfExtensions   fastgltf decodes the extension's JSON into the
+        //                           Asset (material.transmission, texture.transform,
+        //                           node.instancingAttributes, ...) and accepts a
+        //                           file that lists it in `extensionsRequired`.
+        //                           Without this, fastgltf rejects the entire file
+        //                           with Error::MissingExtensions even though the
+        //                           mesh and scene data are perfectly readable.
+        //
+        //   kRenderedGltfExtensions The material/render code actually reads those
+        //                           decoded fields.
+        //
+        // Being in the first mask does NOT make the renderer honour an extension:
+        // such assets still load, but with fallback shading, and
+        // LogUnrenderedRequiredExtensions() warns once per extension.
+        //
+        // Deliberately absent, because they change how accessor or image bytes are
+        // decoded and no decoder for them exists here yet:
+        //   KHR_draco_mesh_compression, EXT_meshopt_compression,
+        //   KHR_mesh_quantization, KHR_texture_basisu, EXT_texture_webp,
+        //   MSFT_texture_dds.
+        // Those files keep failing loudly instead of loading as garbage geometry
+        // or blank textures.
+        constexpr auto kParsedGltfExtensions =
+            fastgltf::Extensions::KHR_materials_emissive_strength |
+            fastgltf::Extensions::KHR_materials_ior |
+            fastgltf::Extensions::KHR_materials_specular |
+            fastgltf::Extensions::KHR_materials_clearcoat |
+            fastgltf::Extensions::KHR_materials_sheen |
+            fastgltf::Extensions::KHR_materials_transmission |
+            fastgltf::Extensions::KHR_materials_volume |
+            fastgltf::Extensions::KHR_materials_iridescence |
+            fastgltf::Extensions::KHR_materials_anisotropy |
+            fastgltf::Extensions::KHR_materials_dispersion |
+            fastgltf::Extensions::KHR_materials_unlit |
+            fastgltf::Extensions::KHR_materials_diffuse_transmission |
+            fastgltf::Extensions::KHR_materials_variants |
+            fastgltf::Extensions::KHR_texture_transform |
+            fastgltf::Extensions::KHR_lights_punctual |
+            fastgltf::Extensions::EXT_mesh_gpu_instancing;
+
+        // Extensions the material pipeline applies today (see RawMaterial).
+        constexpr auto kRenderedGltfExtensions =
+            fastgltf::Extensions::KHR_materials_emissive_strength;
+
+        fastgltf::Extensions ToGltfExtensionBit(std::string_view name)
+        {
+            for (const auto& [extensionName, bit] : fastgltf::extensionStrings)
+            {
+                if (extensionName == name)
+                {
+                    return bit;
+                }
+            }
+            return fastgltf::Extensions::None;
+        }
+
+        void LogUnrenderedRequiredExtensions(const fastgltf::Asset& gltf, const eastl::string& path)
+        {
+            for (const auto& required : gltf.extensionsRequired)
+            {
+                const std::string_view name(required.c_str(), required.size());
+                const fastgltf::Extensions bit = ToGltfExtensionBit(name);
+                if (bit == fastgltf::Extensions::None)
+                {
+                    // fastgltf rejects required extensions it does not know, so this
+                    // is defensive rather than reachable.
+                    continue;
+                }
+                if ((kRenderedGltfExtensions & bit) != fastgltf::Extensions::None)
+                {
+                    continue;
+                }
+                LOG_WARN("[ModelAssetLoader] '{}' requires glTF extension '{}': parsed, but not applied by the render pipeline yet (fallback shading)",
+                    path.c_str(), name);
+            }
+        }
+
+        // fastgltf reports MissingExtensions without naming the extension. Re-parse
+        // with every extension enabled purely to read `extensionsRequired` for the
+        // log; a parse never invokes the decoders behind those bits.
+        void LogMissingRequiredExtensions(fastgltf::GltfDataGetter& buf, const std::string& baseDir)
+        {
+            fastgltf::Parser diagnosticParser(~fastgltf::Extensions::None);
+            auto diagnosed = diagnosticParser.loadGltf(buf, baseDir, fastgltf::Options::LoadExternalBuffers);
+            if (diagnosed.error() != fastgltf::Error::None)
+            {
+                LOG_ERROR("[ModelAssetLoader] Could not enumerate extensionsRequired (diagnostic parse failed: {})",
+                    fastgltf::getErrorName(diagnosed.error()));
+                return;
+            }
+            for (const auto& required : diagnosed.get().extensionsRequired)
+            {
+                const std::string_view name(required.c_str(), required.size());
+                LOG_ERROR("[ModelAssetLoader] Asset requires glTF extension '{}', which is not enabled in this loader (see kParsedGltfExtensions)",
+                    name);
+            }
+        }
 
         // Split a GLTF semantic like "TEXCOORD_0" into name="TEXCOORD" and index=0.
         // Names without a trailing _N (e.g. "POSITION") return index=0 and the
@@ -341,18 +444,24 @@ namespace Spark::Resource
         eastl::string resolvedPath,
         const std::string& baseDir)
     {
-        fastgltf::Parser parser(fastgltf::Extensions::KHR_materials_emissive_strength);
+        fastgltf::Parser parser(kParsedGltfExtensions);
         constexpr auto options = fastgltf::Options::LoadExternalBuffers;
 
         auto expected = parser.loadGltf(buf, baseDir, options);
         if (expected.error() != fastgltf::Error::None)
         {
-            LOG_ERROR("[ModelAssetLoader] GLTF parse error: {}",
+            LOG_ERROR("[ModelAssetLoader] GLTF parse error ({}): {}",
+                fastgltf::getErrorName(expected.error()),
                 fastgltf::getErrorMessage(expected.error()));
+            if (expected.error() == fastgltf::Error::MissingExtensions)
+            {
+                LogMissingRequiredExtensions(buf, baseDir);
+            }
             return nullptr;
         }
 
         fastgltf::Asset gltf = eastl::move(expected.get());
+        LogUnrenderedRequiredExtensions(gltf, resolvedPath);
 
         auto result = MakeUnique<ModelAssetRawData>();
         result->m_resolvedPath = eastl::move(resolvedPath);
