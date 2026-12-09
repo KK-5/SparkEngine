@@ -510,9 +510,11 @@ namespace Spark::Resource
                 args.push_back(L"-spirv");
             }
 
-#ifndef NODEBUG
+#ifndef NDEBUG
             args.push_back(L"-Zi");     // 调试信息
             args.push_back(L"-Od");     // 禁用优化
+#else
+            args.push_back(L"-O3");
 #endif
 
             IDxcResult* compileResult = nullptr;
