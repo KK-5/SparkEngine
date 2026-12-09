@@ -22,9 +22,18 @@ DirectLightingSample ShadeDirectLightSample(DirectLightingSurface surface, Weigh
     }
     const LightSample light = selected.Light;
     history.Location = light.Location;
-    if (!TraceSampledLightVisibility(surface.Geometry, light, settings, surface.ShadowOriginOffset))
+    RayTracingHit occluder;
+    RayDesc shadowRay;
+    if (MakeSampledLightShadowRay(surface.Geometry, light, settings, surface.ShadowOriginOffset, shadowRay))
     {
-        return result;
+        if (TraceClosestOpaqueTriangle(shadowRay, settings.InstanceMask, occluder))
+        {
+            // Measure from the original receiver, before the shadow ray origin offsets.
+            const float3 toOccluder = (shadowRay.Origin - surface.Geometry.WorldPosition)
+                + shadowRay.Direction * occluder.T;
+            result.HitDistance = length(toOccluder);
+            return result;
+        }
     }
     // The BRDF proposal discovers the closest triangle on the original ray.
     // Check that same visibility for a mesh point selected by the light proposal.
@@ -34,8 +43,9 @@ DirectLightingSample ShadeDirectLightSample(DirectLightingSurface surface, Weigh
         ray.TMax = light.Distance - settings.RayBias;
         if (ray.TMax > ray.TMin)
         {
-            if (!TraceOpaqueVisibility(ray, settings.InstanceMask))
+            if (TraceClosestOpaqueTriangle(ray, settings.InstanceMask, occluder))
             {
+                result.HitDistance = occluder.T;
                 return result;
             }
         }

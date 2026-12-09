@@ -108,7 +108,7 @@ PSOutput PSMain(VSOutput input)
     float3 diffuseFactor;
     float3 specularFactor;
     DirectLightingMaterialFactors(gbuffer.DiffuseColor, gbuffer.SpecularColor, diffuseFactor, specularFactor);
-    // Both RELAX channels use the selected light's world-space distance.
+    // Both RELAX channels use the world-space distance to the occluder or selected light.
     const float hitDistance = min(lighting.HitDistance, 65504.0);
     output.Diffuse = float4(lighting.Diffuse / diffuseFactor, hitDistance);
     output.Specular = float4(lighting.Specular / specularFactor, hitDistance);

@@ -13,7 +13,7 @@ namespace Spark::Render::SceneTextures
     //! Direct lighting before composition uses one selected light per pixel for both lobes.
     //! Initial sampling combines light and BRDF proposals with MIS. RGB is divided by
     //! DirectLightingSignal.hlsli's material factors (floor 0.02).
-    //! Both alpha channels hold the distance from the receiver to the visible selected light.
+    //! Both alpha channels hold the distance from the receiver to the occluder or selected light.
     //! Zero marks an absent distance guide. Infinite distances are capped at 65504.
     //! The guides use signed world normals + effective perceptual roughness
     //! (minimum 0.045, matching the BRDF/GGX sampler), positive linear
