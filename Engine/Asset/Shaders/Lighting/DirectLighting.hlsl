@@ -22,6 +22,9 @@ Texture2D         g_GBufferGeometricNormal    : register(t5, space2);
 Texture2D<float4> g_GBufferShadowOriginOffset : register(t6, space2);
 StructuredBuffer<ReGIRLightSlot> g_ReGIRLightSlots : register(t7, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
+// Temporary: the record the sampling pass wrote for this pixel.
+Texture2D<uint4>  g_ReservoirSample           : register(t8, space2);
+Texture2D<uint2>  g_ReservoirWeights          : register(t9, space2);
 
 struct VSOutput
 {
@@ -88,6 +91,33 @@ PSOutput PSMain(VSOutput input)
         g_ReGIRLightSlots, g_Scope.reGIRSlotsPerCell, g_MaterialSampler, sequence);
     DirectLightingSampleHistory sampleHistory;
     const DirectLightingSample lighting = ShadeDirectLightSample(surface, selected, settings, sampleHistory);
+    // Temporary: the sampling pass wrote this pixel's record, and it must describe the very
+    // sample this pass took. Red marks a light slot or triangle difference, green a
+    // coordinate difference, blue a target or weight difference.
+    float3 reservoirMismatch = 0.0;
+    {
+        const ReSTIRDIReservoir recorded = LoadReSTIRDIReservoir(
+            g_ReservoirSample, g_ReservoirWeights, pixel);
+        const ReSTIRDIReservoir expected = MakeReservoirFromSelected(selected);
+        if (recorded.lightData != expected.lightData
+            || recorded.primitiveIndex != expected.primitiveIndex)
+        {
+            reservoirMismatch.r = 1.0;
+        }
+        if (recorded.uvData != expected.uvData)
+        {
+            reservoirMismatch.g = 1.0;
+        }
+        const float targetTolerance = 1e-6 * max(1.0, abs(expected.targetPdf));
+        const float weightTolerance = 1e-6 * max(1.0, abs(expected.weight));
+        // A record the sampling pass never wrote reads back as garbage, often not finite.
+        if (!isfinite(recorded.targetPdf) || !isfinite(recorded.weight)
+            || abs(recorded.targetPdf - expected.targetPdf) > targetTolerance
+            || abs(recorded.weight - expected.weight) > weightTolerance)
+        {
+            reservoirMismatch.b = 1.0;
+        }
+    }
     if (sampleHistory.Location.LightSlotId != INVALID_LIGHT_SLOT)
     {
         output.SampleIdentity = uint2(sampleHistory.Location.LightSlotId + 1u, sampleHistory.Location.PrimitiveIndex);
@@ -101,5 +131,10 @@ PSOutput PSMain(VSOutput input)
     const float hitDistance = min(lighting.HitDistance, 65504.0);
     output.Diffuse = float4(lighting.Diffuse / diffuseFactor, hitDistance);
     output.Specular = float4(lighting.Specular / specularFactor, hitDistance);
+    if (any(reservoirMismatch > 0.0))
+    {
+        output.Diffuse = float4(reservoirMismatch * 100.0, hitDistance);
+        output.Specular = float4(reservoirMismatch * 100.0, hitDistance);
+    }
     return output;
 }

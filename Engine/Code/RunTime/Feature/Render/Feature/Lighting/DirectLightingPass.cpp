@@ -152,6 +152,11 @@ namespace Spark::Render
                     scope.ReadBuffer(RHI::AttachmentId("ReGIRLightSlots"))
                         .View(RHI::BufferViewDescriptor::CreateStructured(0, slotCount, ReGIRLightSlotStride))
                         .Bind(RHI::InputName("g_ReGIRLightSlots"));
+                    // Temporary: the record ReSTIRDISamplingPass wrote, compared in the shader.
+                    scope.ReadImage(ReSTIRDIReservoirs::FinalSample)
+                        .Bind(RHI::InputName("g_ReservoirSample"));
+                    scope.ReadImage(ReSTIRDIReservoirs::FinalWeights)
+                        .Bind(RHI::InputName("g_ReservoirWeights"));
                 }
                 scope.Constant(RHI::InputName("lightingReady"), ready ? 1u : 0u);
                 scope.Constant(RHI::InputName("reGIRSlotsPerCell"), ReGIRSlotsPerCell);
