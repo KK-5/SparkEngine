@@ -1,10 +1,8 @@
 // Initial ReSTIR DI sampling and shading of one selected light per G-buffer pixel.
 // No primary ray, indirect lighting, pre-exposure or temporal accumulation.
 #include <Shaders/ViewBindings.hlsli>
-#include <Shaders/Lib/DeferredShadingCommon.hlsli>
 #include <Shaders/Lib/Velocity.hlsli>
-#include <Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli>
-#include <Shaders/Lib/Sample/ReSTIRDIReservoir.hlsli>
+#include "DirectLightingCommon.hlsli"
 #include "DirectLightingSignal.hlsli"
 
 struct ScopeParameters
@@ -65,9 +63,13 @@ PSOutput PSMain(VSOutput input)
     }
 
     const float3 worldPosition = SvPositionToWorld(view, float4(input.Position.xy, gbuffer.Depth, 1.0));
-    const float3 N = normalize(gbuffer.WorldNormal);
+    const float3 eye = mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    const DirectLightingSurface surface = MakeDirectLightingSurface(gbuffer, worldPosition,
+        DecodeNormal(g_GBufferGeometricNormal.Load(int3(pixel, 0)).xyz),
+        g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz, eye);
     // Match the roughness actually used by BRDF evaluation and GGX sampling.
-    output.NormalRoughness = float4(N, max(saturate(gbuffer.Roughness), BRDF_MIN_PERCEPTUAL_ROUGHNESS));
+    output.NormalRoughness = float4(surface.Material.WorldNormal,
+        max(saturate(gbuffer.Roughness), BRDF_MIN_PERCEPTUAL_ROUGHNESS));
     output.ViewZ = abs(ConvertFromDeviceZ(view, gbuffer.Depth));
     const float2 velocity = g_Velocity.Load(int3(pixel, 0));
     output.Motion = IsVelocityWritten(velocity) ? -velocity * float2(0.5, -0.5) : kDirectLightingInvalidMotion;
@@ -76,21 +78,7 @@ PSOutput PSMain(VSOutput input)
         return output;
     }
 
-    DirectLightingSurface surface = (DirectLightingSurface)0;
-    surface.Geometry.WorldPosition = worldPosition;
-    surface.Geometry.WorldGeometricNormal = normalize(DecodeNormal(g_GBufferGeometricNormal.Load(int3(pixel, 0)).xyz));
-    surface.Material.WorldNormal = N;
-    surface.Material.Inputs.Roughness = gbuffer.Roughness;
-    surface.Material.DiffuseColor = gbuffer.DiffuseColor;
-    surface.Material.SpecularColor = gbuffer.SpecularColor;
-    const float3 eye = mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
-    surface.ViewDirection = normalize(eye - worldPosition);
-    surface.ShadowOriginOffset = g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz;
-
-    RayTracingLightingSettings settings;
-    settings.RayBias = max(1e-4, max(abs(worldPosition.x), max(abs(worldPosition.y), abs(worldPosition.z))) * 2e-6);
-    settings.MaxDistance = 1e30;
-    settings.InstanceMask = 0xFF;
+    const RayTracingLightingSettings settings = MakeDirectLightingSettings(worldPosition);
     const uint2 localPixel = uint2(input.Position.xy - view.viewRectMin.xy);
     SobolSampleSequence sequence;
     sequence.FrameNumber = view.frameNumber;
