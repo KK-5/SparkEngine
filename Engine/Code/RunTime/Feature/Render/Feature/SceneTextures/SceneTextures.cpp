@@ -42,18 +42,6 @@ namespace Spark::Render::SceneTextures
             static const RHI::AttachmentId name("LightingMotion");
             return name;
         }
-
-        const RHI::AttachmentId& LightSampleIdentityName()
-        {
-            static const RHI::AttachmentId name("DirectLightingLightSampleIdentity");
-            return name;
-        }
-
-        const RHI::AttachmentId& LightSampleDataName()
-        {
-            static const RHI::AttachmentId name("DirectLightingLightSampleData");
-            return name;
-        }
     }
 
     namespace HZB

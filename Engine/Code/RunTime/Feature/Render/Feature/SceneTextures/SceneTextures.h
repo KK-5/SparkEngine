@@ -27,19 +27,12 @@ namespace Spark::Render::SceneTextures
         constexpr RHI::Format kNormalRoughnessFormat = RHI::Format::R16G16B16A16_FLOAT;
         constexpr RHI::Format kViewZFormat = RHI::Format::R32_FLOAT;
         constexpr RHI::Format kMotionFormat = RHI::Format::R16G16_FLOAT;
-        constexpr RHI::Format kLightSampleIdentityFormat = RHI::Format::R32G32_UINT;
-        constexpr RHI::Format kLightSampleDataFormat = RHI::Format::R32G32B32A32_FLOAT;
 
         const RHI::AttachmentId& DiffuseName();
         const RHI::AttachmentId& SpecularName();
         const RHI::AttachmentId& NormalRoughnessName();
         const RHI::AttachmentId& ViewZName();
         const RHI::AttachmentId& MotionName();
-
-        //! The light slot plus one (zero means no sample) and the mesh primitive index.
-        const RHI::AttachmentId& LightSampleIdentityName();
-        //! Sample coordinates and scene-linear diffuse/specular luminance for retesting.
-        const RHI::AttachmentId& LightSampleDataName();
     }
 
     //! The hierarchical Z-buffer, written by HZBPass: two mip chains over the scene depth, each

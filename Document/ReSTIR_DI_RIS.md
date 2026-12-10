@@ -293,7 +293,7 @@ $$
 
 每个有效候选用当前表面的漫反射与镜面 BRDF 乘入射辐亮度，再取亮度作为未遮挡评分 $t_i$。候选权重还乘以对应来源的采样校正、MIS 权重和候选数的倒数。局部灯与 BRDF 对发光网格使用平衡启发式，参考灯光 PDF 为均匀局部选灯概率乘灯内 PDF。ReGIR 槽权重用于校正实际的局部灯候选。槽已经选定三角形时，代码移除灯内 PDF 中重复计入的均匀选三角形因子。 [候选来源与评分](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L63) · [平衡启发式](../Engine/Asset/Shaders/Lib/Sample/MIS.hlsli#L6)
 
-像素蓄水池记录获选样本 $Y$、复用计数 $M=1$、未遮挡目标评分 $t_Y$ 和最终权重 $W$。各来源的候选数已计入候选权重，所以最终权重为 $W=S/t_Y$。采样结果写成逐像素记录，由着色 pass 读回：用样本引用重建灯的采样点，从 G-buffer 重算 BRDF，再对 $Y$ 求可见性并计算漫反射与镜面贡献。两个 RELAX 通道使用同一个距离。遮挡时取原始着色点到最近遮挡物的距离，可见时取到获选灯的距离。`SampleIdentity` 和 `SampleData` 仍写着色结果，供光照历史梯度读取，接入蓄水池后一起移除。 [像素权重归一化](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L228) · [样本重建](../Engine/Asset/Shaders/Lighting/DirectLightingCommon.hlsli#L44) · [直接光着色](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L13) · [历史梯度输入](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp#L150)
+像素蓄水池记录获选样本 $Y$、复用计数 $M=1$、未遮挡目标评分 $t_Y$ 和最终权重 $W$。各来源的候选数已计入候选权重，所以最终权重为 $W=S/t_Y$。采样结果写成逐像素记录，由着色 pass 读回：用样本引用重建灯的采样点，从 G-buffer 重算 BRDF，再对 $Y$ 求可见性并计算漫反射与镜面贡献，并把可见性和命中距离写回记录。两个 RELAX 通道使用同一个距离。遮挡时取原始着色点到最近遮挡物的距离，可见时取到获选灯的距离。着色 pass 只输出 5 个信号（两张直光、法线粗糙度、viewZ、运动向量），梯度改从记录重建同一个样本。 [像素权重归一化](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L228) · [样本重建](../Engine/Asset/Shaders/Lighting/DirectLightingCommon.hlsli#L44) · [直接光着色](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L13) · [历史梯度输入](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp)
 
 ### 3. 对齐 RTXDI Full Sample 的 ReSTIR DI
 
@@ -341,7 +341,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 可见性和命中距离由着色 pass 写回，所以它只拥有权重图的后两个字，样本图和 `targetPdf`/`weight` 保持采样时的值。两个写入者共用一个记录，因此着色 pass 把权重图绑定成 UAV 做读改写。 [可见性写入](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDIReservoir.hlsli) · [RTXDI 可见性复用](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/Reservoir.hlsli#L160-L200)
 
-**为什么是图像而不是 `StructuredBuffer`。** 一张纹理格式最多四个 32 位分量，即 16 字节，所以这条记录至少两张图；`elementSize` 任意是 `StructuredBuffer` 在容器这一维唯一的原生优势。而历史恰好是渲染图已经做掉的事：`ReadPreviousImage` 在缺失上一帧时给 stand-in 并把 `BindValid` 置 0，上一帧描述符与本帧不一致（改分辨率）时自动作废旧历史，生产者本帧缺席时直接断言。RTXDI 选 buffer 是因为它是库，只能用"一个 buffer 加三个 array 索引"自描述 pass 链和上一帧，资源还要应用侧创建；我们用名字表达同样的东西。性能维度两者打平：整屏写和同像素读在两种容器上都是合并的 16 字节访问，邻居读在图像上拿到硬件 swizzle，buffer 要手写 16×16 块线性才能对齐。两张图分开还让梯度选点只读权重图。代价是每个 pass 多一个绑定，以及时域和空间落地后中间 array 会占渲染图的瞬态预算。 [上一帧读取的实现](../Engine/Code/RunTime/Feature/Render/RenderGraph/RenderGraphBuilder.cpp#L1425-L1474) · [RTXDI 历史数组轮换](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Source/ReSTIRDI.cpp)
+**为什么是图像而不是 `StructuredBuffer`。** 一张纹理格式最多四个 32 位分量，即 16 字节，所以这条记录至少两张图；`elementSize` 任意是 `StructuredBuffer` 在容器这一维唯一的原生优势。而历史恰好是渲染图已经做掉的事：`ReadPreviousImage` 在缺失上一帧时给 stand-in 并把 `BindValid` 置 0，上一帧描述符与本帧不一致（改分辨率）时自动作废旧历史，生产者本帧缺席时直接断言。RTXDI 选 buffer 是因为它是库，只能用"一个 buffer 加三个 array 索引"自描述 pass 链和上一帧，资源还要应用侧创建；我们用名字表达同样的东西。性能维度两者打平：整屏写和同像素读在两种容器上都是合并的 16 字节访问，邻居读在图像上拿到硬件 swizzle，buffer 要手写 16×16 块线性才能对齐。两张图分开还让梯度先用权重图选出探针、只在求值那一步读样本图。代价是每个 pass 多一个绑定，以及时域和空间落地后中间 array 会占渲染图的瞬态预算。 [上一帧读取的实现](../Engine/Code/RunTime/Feature/Render/RenderGraph/RenderGraphBuilder.cpp#L1425-L1474) · [RTXDI 历史数组轮换](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Source/ReSTIRDI.cpp)
 
 实现约束：
 
@@ -350,7 +350,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 3. 索引按绝对像素，Sobol 种子仍取像素坐标减去视图矩形起点。
 4. `packedVisibility` 现在只用 bit 0；接可见性复用时把帧龄和屏幕偏差放进同一个字的其余位，记录布局不动。
 5. 着色 pass 的前置条件比采样窄：它只需要灯记录、TLAS 和网格几何，因为采样 gate 失败时写的是空记录，读回后自然不着色。两个 pass 的 ready 不必同步。
-6. 删掉 shader 里的一段代码后，pass 里对应的读取声明要一起删：渲染图按反射后的 layout 校验 space，未使用资源会被 DXC 从反射里剔除。只消费记录一部分的 pass 也只声明那一张图——梯度选点只读权重图，所以它不声明样本图。
+6. 删掉 shader 里的一段代码后，pass 里对应的读取声明要一起删：渲染图按反射后的 layout 校验 space，未使用资源会被 DXC 从反射里剔除。只消费记录一部分的 pass 也只声明那一张图；梯度在选点阶段只读权重图，接上探针求值后才连样本图一起读。
 
 | 阶段 | 写入 | 读取 |
 | --- | --- | --- |
@@ -365,16 +365,18 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 ##### 样本历史输出的迁移
 
-| 现有输出 | 迁移后的来源 |
+三个历史输入已经全部由记录取代，`SampleIdentity` 和 `SampleData` 已删除：
+
+| 原输出 | 现在来自 |
 | --- | --- |
 | `SampleIdentity.xy` | 最终蓄水池的 `lightData` 和 `primitiveIndex` |
 | `SampleData.xy` | 最终蓄水池解码后的 `uvData` |
-| `SampleData.zw` | 对获选探针在前后两帧重新着色，现场计算漫反射和镜面亮度 |
+| `SampleData.zw` | 用记录在来源帧与另一帧各求一次 BRDF：来源帧乘记录里的可见性，另一帧现场查可见性 |
 
-`LightHistoryGradientPass` 读取前后两帧的最终蓄水池：当前帧读当帧图像，上一帧读同一名字的 `ReadPreviousImage`，上一帧缺失时 `BindValid` 给出无效标记，整块写出零梯度。每个 2×2 块先从有有效表面配对的记录中选出一个探针。选点分数取 $\Delta^2 / (\max(V\hat p_{\mathrm{cur}}, V\hat p_{\mathrm{prev}}) + 0.01)$，其中 $\Delta$ 是两帧 $V\hat p$ 之差、$V\hat p$ 由记录的可见性位乘目标评分得到：这个分数等于"相对变化乘绝对变化"，刚被遮挡或刚被照亮的暗像素会赢过块内只是采样抖动的高光；没有上一帧记录时退化为纯亮度。表面配对先沿用现有 G-buffer 重投影，接入时域复用后再使用它记录的历史来源坐标。 [当前目标评分和权重](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L111) · [现有历史配对与选点](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L299)
+`LightHistoryGradientPass` 读取前后两帧的最终蓄水池：当前帧读当帧图像，上一帧读同一名字的 `ReadPreviousImage`，上一帧缺失时 `BindValid` 给出无效标记，整块写出零梯度。每个 2×2 块从有有效表面配对的记录中选出一个探针，选点分数取 $\Delta^2 / (\max(V\hat p_{\mathrm{cur}}, V\hat p_{\mathrm{prev}}) + 0.01)$，其中 $\Delta$ 是两帧 $V\hat p$ 之差、$V\hat p$ 由记录的可见性位乘目标评分得到：这个分数等于"相对变化乘绝对变化"，刚被遮挡或刚被照亮的暗像素会赢过块内只是采样抖动的高光；没有上一帧记录时退化为纯亮度。表面配对沿用 G-buffer 重投影，接入时域复用后再使用它记录的历史来源坐标。
 
-用选中的**同一个样本引用**在两帧分别求值。每次用对应帧的灯光记录重建同一个灯面采样点，在该帧接收点的位置，用该帧 TLAS 查询可见性，再用主着色共用的 BRDF 和贡献计算得到漫反射、镜面 RGB。来源帧使用它实际着色时的表面数据，验收时核对两路 RGB 能否复现主着色结果。另一帧按接收点运动重建位置，沿用来源帧的材质和观察方向来测光照变化。两次结果分别取亮度，计算差值和参考亮度，复用现有梯度滤波和置信度转换。复测沿用现有口径：入射亮度除以条件 PDF，不含 $W$、MIS 和选择 PMF，蓄水池只提供样本引用和选点分数；是否改成 RTXDI 那种带 $W$ 的口径，等接入时域复用后再评估。 [当前直接光贡献计算](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L55) · [跨帧 TLAS 查询](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L226)
+探针本身就是记录里的样本引用：用槽、三角形和坐标在**来源帧**与**另一帧**各重建一次同一个灯面采样点，两帧都用来源帧的材质和观察方向求 BRDF（所以材质变化不会被读成光照变化）。来源帧的可见性直接取记录里的那一位，另一帧按接收点运动重建位置、用该帧 TLAS 现场求一次可见性。两路各取漫反射与镜面的**可见入射亮度**——不含 $W$、MIS 权重和采样概率密度，也不除灯内 PDF——差值作为梯度、较大者作为参考亮度。因此每个探针只打一条阴影射线，而且发光网格样本现在也能进入梯度（此前只支持解析灯）。 [直接光贡献计算](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L55) · [梯度求值](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L140)
 
-这个方案用每个探针两次着色求值替代样本亮度缓存，避开额外的直接光颜色历史。两次求值各自检查可见性，发光网格沿用主着色的额外原始方向检查。蓄水池图像由渲染图持有：初始采样 pass 创建，消费者读，梯度 pass 用 `ReadPreviousImage` 取上一帧；首帧、改分辨率和生产者缺席三种情况由图的 `BindValid` 和描述符比较自动失效，不需要额外的轮换状态。接通前后两帧的蓄水池读取和复测后，一起移除 `SampleIdentity` 和 `SampleData`。 [当前历史读取](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp#L150)
+这个方案用记录里的可见性替代样本亮度缓存，不引入额外的直接光颜色历史。蓄水池图像由渲染图持有：初始采样 pass 创建，消费者读，梯度 pass 用 `ReadPreviousImage` 取上一帧；首帧、改分辨率和生产者缺席三种情况都由图的 `BindValid` 和描述符比较自动失效，不需要额外的轮换状态。`SampleIdentity` 和 `SampleData` 已随这次迁移删除，着色 pass 只剩 5 个输出。 [当前历史读取](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp)
 
-每块只重算获选探针。按每帧求值打一条阴影射线计算，2×2 和 3×3 分块的探针数分别约为像素数的 1/4 和 1/9，两帧合计每像素约 0.50 条和 0.22 条探针阴影射线。相对原来每块只复测一帧的方式，各自增加约 0.25 条和 0.11 条。无效探针可跳过，发光网格的额外检查另计。
+每块只重算获选探针，每个探针一条阴影射线。2×2 和 3×3 分块的探针数分别约为像素数的 1/4 和 1/9，即每像素约 0.25 条和 0.11 条探针阴影射线；无效探针和不需要求值的样本可提前跳过，发光网格的额外原始方向检查另计。

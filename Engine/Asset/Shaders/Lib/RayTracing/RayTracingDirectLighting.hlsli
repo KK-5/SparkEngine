@@ -4,24 +4,15 @@
 
 #include <Shaders/Lib/Sample/ReSTIRDISampling.hlsli>
 
-struct DirectLightingSampleHistory
-{
-    LightSampleLocation Location;
-    float2 Luminance; // diffuse, specular
-};
-
 DirectLightingSample ShadeDirectLightSample(DirectLightingSurface surface, WeightedDirectLightSample selected,
-    RayTracingLightingSettings settings, out DirectLightingSampleHistory history)
+    RayTracingLightingSettings settings)
 {
     DirectLightingSample result = (DirectLightingSample)0;
-    history = (DirectLightingSampleHistory)0;
-    history.Location.LightSlotId = INVALID_LIGHT_SLOT;
     if (!(selected.Weight > 0.0))
     {
         return result;
     }
     const LightSample light = selected.Light;
-    history.Location = light.Location;
     RayTracingHit occluder;
     RayDesc shadowRay;
     // A sample the BRDF proposal found is visible by construction: its closest hit on the
@@ -64,8 +55,6 @@ DirectLightingSample ShadeDirectLightSample(DirectLightingSurface surface, Weigh
     const float3 specular = selected.Brdf.Specular * light.Radiance;
     result.Diffuse = diffuse * selected.Weight;
     result.Specular = specular * selected.Weight;
-    // Keep the cached luminance in the measure used by the history reprobe.
-    history.Luminance = float2(LuminanceRec709(diffuse), LuminanceRec709(specular)) / light.Pdf;
     return result;
 }
 
