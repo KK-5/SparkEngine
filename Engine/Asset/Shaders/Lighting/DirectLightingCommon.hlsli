@@ -33,17 +33,19 @@ RayTracingLightingSettings MakeDirectLightingSettings(float3 worldPosition)
     return settings;
 }
 
-// The initial RIS result as a reservoir record. M is one: each source's candidate count is
-// already folded into the streaming weights.
+// The sampling result as a reservoir record. M is one: each source's candidate count is
+// already folded into the streaming weights. Visibility and the hit distance are left for the
+// shading pass to fill in.
 ReSTIRDIReservoir MakeReservoirFromSelected(WeightedDirectLightSample selected)
 {
-    return MakeReSTIRDIReservoir(selected.Light.Location, selected.Target, selected.Weight, 1u);
+    return MakeReSTIRDIReservoir(selected.Light.Location, selected.Target, selected.Weight,
+        selected.FoundByBrdf, 1u);
 }
 
 // The sample a reservoir record names, reconstructed for the current surface. False for an
-// empty record, or one whose light no longer exists here. FoundByBrdf is false because the
-// record does not store it, so an emissive mesh sample always rechecks its original
-// direction in ShadeDirectLightSample.
+// empty record, or one whose light no longer exists here. The record carries whether the BRDF
+// proposal found the sample, so a light-proposal mesh sample still takes its admissibility
+// test in ShadeDirectLightSample while a BRDF-found one needs no ray at all.
 bool ReconstructDirectLightingSample(DirectLightingSurface surface, ReSTIRDIReservoir reservoir,
     SamplerState materialSampler, out WeightedDirectLightSample selected)
 {
@@ -66,7 +68,7 @@ bool ReconstructDirectLightingSample(DirectLightingSurface surface, ReSTIRDIRese
     selected.Brdf = EvaluateRayTracingBRDF(surface.Material, surface.ViewDirection, light.Direction);
     selected.Weight = reservoir.weight;
     selected.Target = reservoir.targetPdf;
-    selected.FoundByBrdf = false;
+    selected.FoundByBrdf = IsReSTIRDIReservoirFoundByBrdf(reservoir);
     return true;
 }
 

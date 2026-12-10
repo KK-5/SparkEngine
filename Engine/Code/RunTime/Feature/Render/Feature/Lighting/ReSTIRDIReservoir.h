@@ -12,16 +12,16 @@
 //! pass declares the images without knowing how the fields are split.
 //!
 //! A reservoir is two images: the sample it selected (light slot, triangle, emitter
-//! coordinates, candidate count) and the weights that value it (target score and final
-//! multiplier). One pair exists today, the frame's final reservoir: the initial sampling
-//! pass writes it and the shading pass reads it. Temporal and spatial reuse add an initial
-//! and a temporal pair of the same shape. See section 3.2 of Document/ReSTIR_DI_RIS.md.
+//! coordinates, candidate count) and the weights that value it (target score, final
+//! multiplier, visibility, hit distance). One pair exists today, the frame's final reservoir:
+//! the initial sampling pass writes it, the shading pass fills in visibility, and temporal and
+//! spatial reuse will read it. See section 3.2 of Document/ReSTIR_DI_RIS.md.
 namespace Spark::Render::ReSTIRDIReservoirs
 {
     //! lightData, primitiveIndex, uvData, M.
     constexpr RHI::Format kSampleFormat = RHI::Format::R32G32B32A32_UINT;
-    //! targetPdf, weight.
-    constexpr RHI::Format kWeightsFormat = RHI::Format::R32G32_UINT;
+    //! targetPdf, weight, packedVisibility, hitT.
+    constexpr RHI::Format kWeightsFormat = RHI::Format::R32G32B32A32_UINT;
 
     //! The frame's final reservoir: the sample it selected, and that sample's weights.
     inline const RHI::AttachmentId FinalSample("ReservoirFinalSample");

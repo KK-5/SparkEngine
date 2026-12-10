@@ -21,7 +21,7 @@ Texture2D<float2> g_Velocity                  : register(t4, space2);
 Texture2D         g_GBufferGeometricNormal    : register(t5, space2);
 Texture2D<float4> g_GBufferShadowOriginOffset : register(t6, space2);
 Texture2D<uint4>  g_ReservoirSample           : register(t7, space2);
-Texture2D<uint2>  g_ReservoirWeights          : register(t8, space2);
+RWTexture2D<uint4> g_ReservoirWeights         : register(u0, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
 
 struct VSOutput
@@ -82,16 +82,23 @@ PSOutput PSMain(VSOutput input)
     const RayTracingLightingSettings settings = MakeDirectLightingSettings(worldPosition);
     // The sampling pass already chose this pixel's sample. An empty record shades as
     // nothing and leaves the guides written above in place.
+    const ReSTIRDIReservoir reservoir = LoadReSTIRDIReservoir(
+        g_ReservoirSample, g_ReservoirWeights, pixel);
     WeightedDirectLightSample selected;
-    if (!ReconstructDirectLightingSample(surface,
-        LoadReSTIRDIReservoir(g_ReservoirSample, g_ReservoirWeights, pixel),
-        g_MaterialSampler, selected))
+    if (!ReconstructDirectLightingSample(surface, reservoir, g_MaterialSampler, selected))
     {
         return output;
     }
 
     DirectLightingSampleHistory sampleHistory;
     const DirectLightingSample lighting = ShadeDirectLightSample(surface, selected, settings, sampleHistory);
+    // Visibility and the hit distance are this pass's half of the record: the sample and the
+    // weights stay exactly as the sampling pass wrote them.
+    ReSTIRDIReservoir shaded = reservoir;
+    shaded.packedVisibility = lighting.Visibility;
+    shaded.hitT = lighting.HitDistance;
+    StoreReSTIRDIReservoirVisibility(g_ReservoirWeights, pixel, shaded);
+
     if (sampleHistory.Location.LightSlotId != INVALID_LIGHT_SLOT)
     {
         output.SampleIdentity = uint2(sampleHistory.Location.LightSlotId + 1u, sampleHistory.Location.PrimitiveIndex);

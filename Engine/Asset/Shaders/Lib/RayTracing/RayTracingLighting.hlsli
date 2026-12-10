@@ -125,6 +125,9 @@ struct DirectLightingSample
     float3 Specular;
     // World-space guide distance. Zero means no distance was recorded.
     float HitDistance;
+    // 1 when the sample was visible from the receiver, 0 when an occluder or a failed
+    // admissibility test rejected it. The reservoir stores it for reuse.
+    uint Visibility;
 };
 
 #endif // SPARK_LIB_RAY_TRACING_LIGHTING_HLSLI

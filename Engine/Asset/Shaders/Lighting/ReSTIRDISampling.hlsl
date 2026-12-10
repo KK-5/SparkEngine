@@ -24,7 +24,7 @@ StructuredBuffer<ReGIRLightSlot> g_ReGIRLightSlots : register(t6, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
 
 RWTexture2D<uint4> g_ReservoirSample          : register(u0, space2);
-RWTexture2D<uint2> g_ReservoirWeights         : register(u1, space2);
+RWTexture2D<uint4> g_ReservoirWeights         : register(u1, space2);
 
 [numthreads(8, 8, 1)]
 void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)

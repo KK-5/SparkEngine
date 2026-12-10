@@ -121,10 +121,11 @@ namespace Spark::Render
                     scope.ReadBuffer(RHI::AttachmentId("LightingMesh"));
                     // Bindless textures have no directly bound input to infer from.
                     scope.ReadSet(RHI::AttachmentId("MaterialTextures")).Stage(RHI::AttachmentStage::FragmentShader);
-                    // The record ReSTIRDISamplingPass wrote for this pixel.
+                    // The record ReSTIRDISamplingPass wrote for this pixel. The shading pass
+                    // writes the visibility and hit distance back through the weights UAV.
                     scope.ReadImage(ReSTIRDIReservoirs::FinalSample)
                         .Bind(RHI::InputName("g_ReservoirSample"));
-                    scope.ReadImage(ReSTIRDIReservoirs::FinalWeights)
+                    scope.ReadWriteImage(ReSTIRDIReservoirs::FinalWeights)
                         .Bind(RHI::InputName("g_ReservoirWeights"));
                 }
                 scope.Constant(RHI::InputName("lightingReady"), ready ? 1u : 0u);

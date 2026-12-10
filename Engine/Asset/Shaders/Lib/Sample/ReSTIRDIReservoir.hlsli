@@ -1,9 +1,9 @@
 // The per-pixel ReSTIR DI reservoir record and the two image planes that store it.
-// Section 3.2 of Document/ReSTIR_DI_RIS.md owns the design; this file owns the bit
-// layout, so the initial sampling pass and every consumer pack and unpack identically.
+// Section 3.2 of Document/ReSTIR_DI_RIS.md owns the design; this file owns the bit layout,
+// so the initial sampling pass and every consumer pack and unpack identically.
 //
-// Plane A, R32G32B32A32_UINT: lightData, primitiveIndex, uvData, M
-// Plane B, R32G32_UINT:       targetPdf, weight
+// Sample plane,  R32G32B32A32_UINT: lightData, primitiveIndex, uvData, M
+// Weights plane, R32G32B32A32_UINT: targetPdf, weight, packedVisibility, hitT
 //
 // An empty reservoir has every word zero, so lightData != 0 is the only validity test.
 #ifndef SPARK_LIB_RESTIRDI_RESERVOIR_HLSLI
@@ -12,8 +12,13 @@
 #include <Shaders/Lib/Sample/LightSampling.hlsli>
 
 static const uint kReSTIRDIReservoirLightValidBit = 0x80000000u;
-static const uint kReSTIRDIReservoirLightSlotMask = 0x7fffffffu;
+//! Bit 30: the BRDF proposal generated this sample rather than a light proposal.
+static const uint kReSTIRDIReservoirFoundByBrdfBit = 0x40000000u;
+static const uint kReSTIRDIReservoirLightSlotMask = 0x3fffffffu;
 static const uint kReSTIRDIReservoirMaxCoordinate = 0xffffu;
+//! Bit 0 of packedVisibility: the sample was visible from the pixel that shaded it. The other
+//! bits are reserved for per-channel transmittance and for the reuse age and screen offset.
+static const uint kReSTIRDIReservoirVisibleBit = 0x1u;
 
 struct ReSTIRDIReservoir
 {
@@ -32,6 +37,11 @@ struct ReSTIRDIReservoir
     float targetPdf;
     // Final contribution multiplier: weightSum / (M * targetPdf).
     float weight;
+    // Visibility of the sample from the pixel that shaded it, bit 0. Zero until shading runs.
+    uint packedVisibility;
+    // World-space distance to the selected light when visible, to the nearest occluder when
+    // not: the distance guide RELAX consumes. Reused together with the visibility.
+    float hitT;
 };
 
 ReSTIRDIReservoir EmptyReSTIRDIReservoir()
@@ -47,6 +57,16 @@ bool IsValidReSTIRDIReservoir(ReSTIRDIReservoir reservoir)
 uint GetReSTIRDIReservoirLightSlot(ReSTIRDIReservoir reservoir)
 {
     return reservoir.lightData & kReSTIRDIReservoirLightSlotMask;
+}
+
+bool IsReSTIRDIReservoirFoundByBrdf(ReSTIRDIReservoir reservoir)
+{
+    return (reservoir.lightData & kReSTIRDIReservoirFoundByBrdfBit) != 0u;
+}
+
+bool IsReSTIRDIReservoirVisible(ReSTIRDIReservoir reservoir)
+{
+    return (reservoir.packedVisibility & kReSTIRDIReservoirVisibleBit) != 0u;
 }
 
 // The unoccluded luminance estimate of the selected sample: the score reuse stages use
@@ -79,19 +99,20 @@ LightSampleLocation MakeReSTIRDIReservoirLocation(ReSTIRDIReservoir reservoir)
     return location;
 }
 
-// The initial RIS result as a record. `targetPdf` is the unoccluded target of the
-// selected sample and `weight` is the final multiplier SampleReSTIRDI returns. A sample
-// that cannot be stored (no light slot, or a zero target or weight) yields an empty
-// reservoir, which shades as nothing.
+// The sampling result as a record. `targetPdf` is the unoccluded target of the selected
+// sample and `weight` is the final multiplier SampleReSTIRDI returns. A sample that cannot be
+// stored (no light slot, or a zero target or weight) yields an empty reservoir, which shades
+// as nothing. Visibility and the hit distance are left for the shading pass to fill in.
 ReSTIRDIReservoir MakeReSTIRDIReservoir(LightSampleLocation location, float targetPdf,
-    float weight, uint M = 1u)
+    float weight, bool foundByBrdf, uint M = 1u)
 {
     ReSTIRDIReservoir reservoir = EmptyReSTIRDIReservoir();
     if (location.LightSlotId == INVALID_LIGHT_SLOT || !(targetPdf > 0.0) || !(weight > 0.0))
     {
         return reservoir;
     }
-    reservoir.lightData = location.LightSlotId | kReSTIRDIReservoirLightValidBit;
+    reservoir.lightData = location.LightSlotId | kReSTIRDIReservoirLightValidBit
+        | (foundByBrdf ? kReSTIRDIReservoirFoundByBrdfBit : 0u);
     reservoir.primitiveIndex = location.PrimitiveIndex;
     reservoir.uvData = PackLightSampleCoordinates(location.Coordinates);
     reservoir.M = M;
@@ -100,27 +121,57 @@ ReSTIRDIReservoir MakeReSTIRDIReservoir(LightSampleLocation location, float targ
     return reservoir;
 }
 
-void StoreReSTIRDIReservoir(RWTexture2D<uint4> planeA, RWTexture2D<uint2> planeB,
-    int2 pixel, ReSTIRDIReservoir reservoir)
+ReSTIRDIReservoir UnpackReSTIRDIReservoir(uint4 sampleWords, uint4 weightsWords)
 {
-    planeA[pixel] = uint4(reservoir.lightData, reservoir.primitiveIndex,
-        reservoir.uvData, reservoir.M);
-    planeB[pixel] = uint2(asuint(reservoir.targetPdf), asuint(reservoir.weight));
+    ReSTIRDIReservoir reservoir;
+    reservoir.lightData = sampleWords.x;
+    reservoir.primitiveIndex = sampleWords.y;
+    reservoir.uvData = sampleWords.z;
+    reservoir.M = sampleWords.w;
+    reservoir.targetPdf = asfloat(weightsWords.x);
+    reservoir.weight = asfloat(weightsWords.y);
+    reservoir.packedVisibility = weightsWords.z;
+    reservoir.hitT = asfloat(weightsWords.w);
+    return reservoir;
 }
 
-ReSTIRDIReservoir LoadReSTIRDIReservoir(Texture2D<uint4> planeA, Texture2D<uint2> planeB,
+uint4 PackReSTIRDIReservoirSample(ReSTIRDIReservoir reservoir)
+{
+    return uint4(reservoir.lightData, reservoir.primitiveIndex, reservoir.uvData, reservoir.M);
+}
+
+uint4 PackReSTIRDIReservoirWeights(ReSTIRDIReservoir reservoir)
+{
+    return uint4(asuint(reservoir.targetPdf), asuint(reservoir.weight),
+        reservoir.packedVisibility, asuint(reservoir.hitT));
+}
+
+void StoreReSTIRDIReservoir(RWTexture2D<uint4> samplePlane, RWTexture2D<uint4> weightsPlane,
+    int2 pixel, ReSTIRDIReservoir reservoir)
+{
+    samplePlane[pixel] = PackReSTIRDIReservoirSample(reservoir);
+    weightsPlane[pixel] = PackReSTIRDIReservoirWeights(reservoir);
+}
+
+// The visibility the shading pass measured, with the sample and the weights untouched: the
+// shading pass only owns these two fields of the record.
+void StoreReSTIRDIReservoirVisibility(RWTexture2D<uint4> weightsPlane, int2 pixel,
+    ReSTIRDIReservoir reservoir)
+{
+    weightsPlane[pixel] = PackReSTIRDIReservoirWeights(reservoir);
+}
+
+ReSTIRDIReservoir LoadReSTIRDIReservoir(Texture2D<uint4> samplePlane, Texture2D<uint4> weightsPlane,
     int2 pixel)
 {
-    const uint4 a = planeA.Load(int3(pixel, 0));
-    const uint2 b = planeB.Load(int3(pixel, 0));
-    ReSTIRDIReservoir reservoir;
-    reservoir.lightData = a.x;
-    reservoir.primitiveIndex = a.y;
-    reservoir.uvData = a.z;
-    reservoir.M = a.w;
-    reservoir.targetPdf = asfloat(b.x);
-    reservoir.weight = asfloat(b.y);
-    return reservoir;
+    return UnpackReSTIRDIReservoir(samplePlane.Load(int3(pixel, 0)), weightsPlane.Load(int3(pixel, 0)));
+}
+
+// The shading pass reads the weights through the UAV it writes them back through.
+ReSTIRDIReservoir LoadReSTIRDIReservoir(Texture2D<uint4> samplePlane, RWTexture2D<uint4> weightsPlane,
+    int2 pixel)
+{
+    return UnpackReSTIRDIReservoir(samplePlane.Load(int3(pixel, 0)), weightsPlane[pixel]);
 }
 
 #endif // SPARK_LIB_RESTIRDI_RESERVOIR_HLSLI

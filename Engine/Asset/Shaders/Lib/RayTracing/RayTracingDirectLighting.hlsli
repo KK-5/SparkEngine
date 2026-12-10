@@ -24,34 +24,42 @@ DirectLightingSample ShadeDirectLightSample(DirectLightingSurface surface, Weigh
     history.Location = light.Location;
     RayTracingHit occluder;
     RayDesc shadowRay;
-    if (MakeSampledLightShadowRay(surface.Geometry, light, settings, surface.ShadowOriginOffset, shadowRay))
+    // A sample the BRDF proposal found is visible by construction: its closest hit on the
+    // receiver ray was this emitter, so nothing lies between them. It needs neither the
+    // shadow ray nor the admissibility retest below, and its distance to the light is what a
+    // shadow ray would have measured.
+    if (!selected.FoundByBrdf)
     {
-        if (TraceClosestOpaqueTriangle(shadowRay, settings.InstanceMask, occluder))
+        if (MakeSampledLightShadowRay(surface.Geometry, light, settings, surface.ShadowOriginOffset, shadowRay))
         {
-            // Measure from the original receiver, before the shadow ray origin offsets.
-            const float3 toOccluder = (shadowRay.Origin - surface.Geometry.WorldPosition)
-                + shadowRay.Direction * occluder.T;
-            result.HitDistance = length(toOccluder);
-            return result;
-        }
-    }
-    // The BRDF proposal discovers the closest triangle on the original ray.
-    // Check that same visibility for a mesh point selected by the light proposal.
-    if (!selected.FoundByBrdf && SupportSampleDirectLightWithBrdf(light, settings))
-    {
-        RayDesc ray = MakeDirectLightingReceiverRay(surface.Geometry, light.Direction, settings);
-        ray.TMax = light.Distance - settings.RayBias;
-        if (ray.TMax > ray.TMin)
-        {
-            if (TraceClosestOpaqueTriangle(ray, settings.InstanceMask, occluder))
+            if (TraceClosestOpaqueTriangle(shadowRay, settings.InstanceMask, occluder))
             {
-                result.HitDistance = occluder.T;
+                // Measure from the original receiver, before the shadow ray origin offsets.
+                const float3 toOccluder = (shadowRay.Origin - surface.Geometry.WorldPosition)
+                    + shadowRay.Direction * occluder.T;
+                result.HitDistance = length(toOccluder);
                 return result;
+            }
+        }
+        // The BRDF proposal discovers the closest triangle on the original ray.
+        // Check that same visibility for a mesh point selected by the light proposal.
+        if (SupportSampleDirectLightWithBrdf(light, settings))
+        {
+            RayDesc ray = MakeDirectLightingReceiverRay(surface.Geometry, light.Direction, settings);
+            ray.TMax = light.Distance - settings.RayBias;
+            if (ray.TMax > ray.TMin)
+            {
+                if (TraceClosestOpaqueTriangle(ray, settings.InstanceMask, occluder))
+                {
+                    result.HitDistance = occluder.T;
+                    return result;
+                }
             }
         }
     }
 
     result.HitDistance = light.IsInfinite ? settings.MaxDistance : light.Distance;
+    result.Visibility = 1u;
     const float3 diffuse = selected.Brdf.Diffuse * light.Radiance;
     const float3 specular = selected.Brdf.Specular * light.Radiance;
     result.Diffuse = diffuse * selected.Weight;
