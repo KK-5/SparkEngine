@@ -96,6 +96,10 @@ BRDF 候选射线查询场景中的最近三角形，并调用 `ReconstructEmiss
 ## 实时直接光
 
 `Lib/Sample/ReSTIRDISampling.hlsli` 的 `SampleReSTIRDI()` 合并局部灯、方向光和 BRDF 候选。
+`Lighting/ReSTIRDISampling.hlsl` 调用它，并把结果写成逐像素蓄水池记录（`ReservoirFinalSample` 和
+`ReservoirFinalWeights` 两张图像，记录布局见 `Lib/Sample/ReSTIRDIReservoir.hlsli`）。
+`Lighting/DirectLighting.hlsl` 读回记录，用 `Lighting/DirectLightingCommon.hlsli` 的
+`ReconstructDirectLightingSample()` 重建灯样本、重算 BRDF，再由
 `Lib/RayTracing/RayTracingDirectLighting.hlsli` 的 `ShadeDirectLightSample()` 对获选样本求可见性，
 并计算漫反射和镜面贡献。两个 RELAX 通道使用同一个世界空间距离。完整的信号契约见
 `Feature/SceneTextures/SceneTextures.h`，采样流程见 `Document/ReSTIR_DI_RIS.md`。

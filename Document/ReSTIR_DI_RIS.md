@@ -289,17 +289,17 @@ $$
 
 ### 2. 像素级初始 RIS
 
-`DirectLightingPass` 使用 `SampleReSTIRDI()`，为每个像素分别分配 8 个局部灯候选、1 个方向光候选和 1 次 BRDF 采样。格内局部灯从 ReGIR 槽取样，格外均匀选局部灯。方向光从独立灯池取样。BRDF 射线命中发光网格时生成灯光候选。空槽、采样失败和零贡献都以零权重计入各自的采样预算。 [候选预算](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L11) · [采样入口](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L136)
+`ReSTIRDISamplingPass` 使用 `SampleReSTIRDI()`，为每个像素分别分配 8 个局部灯候选、1 个方向光候选和 1 次 BRDF 采样。格内局部灯从 ReGIR 槽取样，格外均匀选局部灯。方向光从独立灯池取样。BRDF 射线命中发光网格时生成灯光候选。空槽、采样失败和零贡献都以零权重计入各自的采样预算。 [候选预算](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L11) · [采样入口](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L136)
 
 每个有效候选用当前表面的漫反射与镜面 BRDF 乘入射辐亮度，再取亮度作为未遮挡评分 $t_i$。候选权重还乘以对应来源的采样校正、MIS 权重和候选数的倒数。局部灯与 BRDF 对发光网格使用平衡启发式，参考灯光 PDF 为均匀局部选灯概率乘灯内 PDF。ReGIR 槽权重用于校正实际的局部灯候选。槽已经选定三角形时，代码移除灯内 PDF 中重复计入的均匀选三角形因子。 [候选来源与评分](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L63) · [平衡启发式](../Engine/Asset/Shaders/Lib/Sample/MIS.hlsli#L6)
 
-像素蓄水池在着色器内保留获选样本 $Y$ 和它的 BRDF。各来源的候选数已计入候选权重，所以最终权重为 $W=S/t_Y$。最终着色对 $Y$ 求可见性，并用缓存的 BRDF 计算漫反射与镜面贡献。两个 RELAX 通道使用同一个距离。遮挡时取原始着色点到最近遮挡物的距离，可见时取到获选灯的距离。`SampleIdentity` 和 `SampleData` 供光照历史梯度读取。 [像素权重归一化](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L228) · [直接光着色](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L13) · [历史梯度输入](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp#L150)
+像素蓄水池记录获选样本 $Y$、复用计数 $M=1$、未遮挡目标评分 $t_Y$ 和最终权重 $W$。各来源的候选数已计入候选权重，所以最终权重为 $W=S/t_Y$。采样结果写成逐像素记录，由着色 pass 读回：用样本引用重建灯的采样点，从 G-buffer 重算 BRDF，再对 $Y$ 求可见性并计算漫反射与镜面贡献。两个 RELAX 通道使用同一个距离。遮挡时取原始着色点到最近遮挡物的距离，可见时取到获选灯的距离。`SampleIdentity` 和 `SampleData` 仍写着色结果，供光照历史梯度读取，接入蓄水池后一起移除。 [像素权重归一化](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L228) · [样本重建](../Engine/Asset/Shaders/Lighting/DirectLightingCommon.hlsli#L44) · [直接光着色](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L13) · [历史梯度输入](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp#L150)
 
 ### 3. 对齐 RTXDI Full Sample 的 ReSTIR DI
 
-SparkEngine 的目标流程为 `ReGIR → 多来源初始 RIS → 时域复用 → 空间复用 → 最终样本着色 → RELAX`。多来源初始采样和单样本着色已接入，下一步为逐像素蓄水池分配 GPU 资源。 [RTXDI 帧流程](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#frame-rendering-sequence)
+SparkEngine 的目标流程为 `ReGIR → 多来源初始 RIS → 时域复用 → 空间复用 → 最终样本着色 → RELAX`。多来源初始采样、逐像素蓄水池（两张图像）和读回着色已接入，下一步为时域复用。 [RTXDI 帧流程](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/Integration.md#frame-rendering-sequence)
 
-1. **按来源采样、初始 MIS 和单样本直接光着色。** 在 `Lib/Sample` 的初始采样实现中定义各来源的候选数，起步采用 8 个局部灯、1 个方向光和 1 次 BRDF 采样。`DirectLighting.hlsl` 使用已有的灯列表和 ReGIR 绑定调用该入口。格内局部灯从 ReGIR 取样，格外沿用均匀回退，方向光从独立灯池取样。用现有 BRDF 射线命中重建接口生成灯样本。连续候选在立体角测度下做初始 MIS，ReGIR 候选使用槽的重采样权重，BRDF 命中侧按光源身份求局部灯源 PDF。各来源合并成一个初始 reservoir，由获胜样本计算漫反射、镜面反射和可见性。旧 GGX 直接光叠加随这次改动移除。环境光候选在接入可采样的环境辐亮度和对应分布后加入。 [RTXDI 初始 MIS 和合并](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli) · [RTXDI 光源 PDF 查询](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/RtxdiApplicationBridge/RAB_LightSampling.hlsli)
+1. **按来源采样、初始 MIS 和单样本直接光着色。** 在 `Lib/Sample` 的初始采样实现中定义各来源的候选数，起步采用 8 个局部灯、1 个方向光和 1 次 BRDF 采样。`Lighting/ReSTIRDISampling.hlsl` 使用已有的灯列表和 ReGIR 绑定调用该入口，并把结果写成逐像素记录。格内局部灯从 ReGIR 取样，格外沿用均匀回退，方向光从独立灯池取样。用现有 BRDF 射线命中重建接口生成灯样本。连续候选在立体角测度下做初始 MIS，ReGIR 候选使用槽的重采样权重，BRDF 命中侧按光源身份求局部灯源 PDF。各来源合并成一个初始 reservoir，由获胜样本计算漫反射、镜面反射和可见性。旧 GGX 直接光叠加随这次改动移除。环境光候选在接入可采样的环境辐亮度和对应分布后加入。 [RTXDI 初始 MIS 和合并](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli) · [RTXDI 光源 PDF 查询](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/RtxdiApplicationBridge/RAB_LightSampling.hlsli)
 2. **让逐像素 reservoir 成为 GPU 资源。** 保存可重建的样本引用 $Y$、归一化权重 $W$ 和复用计数 $M$。初始候选预算用于初始 MIS 和归一化。RTXDI 合并各来源并完成初始归一化后，将输出的复用计数 $M$ 设为 1。先验证写出 reservoir 再读回着色与上一阶段一致，并检查 RELAX 两个通道的 `HitDistance` 是否与获胜样本的可见性查询一致。 [RTXDI reservoir 接口](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/ShaderAPI.md#rtxdi_packeddireservoir) · [NRD 输入说明](https://github.com/NVIDIA-RTX/NRD#inputs)
 3. **接时域复用。** 用运动向量和前后帧的表面数据匹配历史像素，校验历史光源身份，在当前表面重新评分并合并。限制历史 reservoir 的有效复用计数，覆盖相机移动、表面刚显露和动态光源。 [RTXDI 时域复用](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/ShaderAPI.md#rtxdi_ditemporalresampling)
 4. **接空间复用和偏差校正。** 用已完成的时域输出作为邻居输入，对通过深度和法线检查的邻居样本重新评分，再采用第 8.3 节的 `BASIC` 权重归一化。先验证一轮空间复用。最终着色读取获胜样本并求可见性，最终 reservoir 留给下一帧。 [RTXDI 空间复用](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/ShaderAPI.md#rtxdi_dispatialresampling)
@@ -341,10 +341,12 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 实现约束：
 
-1. 初始采样 pass 每帧无条件创建两张图像，只用 `lightingReady` 关掉 dispatch 和着色：读上一帧的 pass 只有在生产者本帧存在时才能声明读取。
+1. 初始采样 pass 每帧无条件创建两张图像并每帧 dispatch，`lightingReady` 只在 shader 内决定写有效记录还是空记录：读上一帧的 pass 只有在生产者本帧存在时才能声明读取。
 2. 每个像素都要写，天空、非 `SHADINGMODELID_DEFAULT_LIT` 和没有有效候选都写全零，因此不依赖 clear。
 3. 索引按绝对像素，Sobol 种子仍取像素坐标减去视图矩形起点。
 4. 接可见性复用时只把权重图换成 16 字节（记录 32 字节），样本图和读取路径不动。
+5. 着色 pass 的前置条件比采样窄：它只需要灯记录、TLAS 和网格几何，因为采样 gate 失败时写的是空记录，读回后自然不着色。两个 pass 的 ready 不必同步。
+6. 删掉 shader 里的一段代码后，pass 里对应的读取声明要一起删：渲染图按反射后的 layout 校验 space，未使用资源会被 DXC 从反射里剔除。
 
 | 阶段 | 写入 | 读取 |
 | --- | --- | --- |
