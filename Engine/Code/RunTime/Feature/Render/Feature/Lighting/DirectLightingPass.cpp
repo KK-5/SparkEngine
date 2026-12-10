@@ -1,4 +1,5 @@
 #include "DirectLightingPass.h"
+#include "ReSTIRDIReservoir.h"
 
 #include <Binding/Geometry/GeometryBinding.h>
 #include <Binding/Instance/InstanceBinding.h>

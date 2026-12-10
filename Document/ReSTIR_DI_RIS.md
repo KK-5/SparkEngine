@@ -321,30 +321,30 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 逐像素蓄水池存进**两张按像素对齐的图像**，每个像素一条 24 字节的逻辑记录。初始采样 Compute Pass 写这两张图的 UAV，`DirectLightingPass` 按同一像素坐标读回当帧记录并着色。生产者和消费者按资源名声明整张图像的写入和读取，尺寸由渲染分辨率确定。
 
-| 平面 | 格式 | 字段 |
+| 资源 | 格式 | 字段 |
 | --- | --- | --- |
-| A | `R32G32B32A32_UINT`（16 B） | `lightData`、`primitiveIndex`、`uvData`、`M` |
-| B | `R32G32_UINT`（8 B） | `targetPdf`、`weight` |
+| `ReservoirFinalSample` | `R32G32B32A32_UINT`（16 B） | `lightData`、`primitiveIndex`、`uvData`、`M` |
+| `ReservoirFinalWeights` | `R32G32_UINT`（8 B） | `targetPdf`、`weight` |
 
-| 字段 | 平面 | 含义 |
+| 字段 | 通道 | 含义 |
 | --- | --- | --- |
-| `lightData` | A.x | 高位标记有效，其余位保存原始 `SceneLights` 槽号 |
-| `primitiveIndex` | A.y | 获选发光三角形的索引，解析灯写 0 |
-| `uvData` | A.z | 两个 16 位 UNORM 采样坐标，几何灯存重心坐标，解析灯沿用现有坐标约定 |
-| `M` | A.w | 初始有效蓄水池写 1，空蓄水池写 0 |
-| `targetPdf` | B.x | 获选样本在生成像素上的未遮挡目标评分 |
-| `weight` | B.y | 初始 RIS 归一化后的最终贡献乘数 |
+| `lightData` | Sample.x | 高位标记有效，其余位保存原始 `SceneLights` 槽号 |
+| `primitiveIndex` | Sample.y | 获选发光三角形的索引，解析灯写 0 |
+| `uvData` | Sample.z | 两个 16 位 UNORM 采样坐标，几何灯存重心坐标，解析灯沿用现有坐标约定 |
+| `M` | Sample.w | 初始有效蓄水池写 1，空蓄水池写 0 |
+| `targetPdf` | Weights.x | 获选样本在生成像素上的未遮挡目标评分 |
+| `weight` | Weights.y | 初始 RIS 归一化后的最终贡献乘数 |
 
-空蓄水池两张平面都写全零，有效性只有一个真值来源：`lightData != 0`，与 `M > 0`、`weight > 0` 同进同出。`targetPdf` 是生成像素上的 $\hat p$，只用于 `weight * targetPdf` 的选点分数和读回验收；时域和空间合并需要的是目的地像素对样本重新求值的 $\hat p$，不能拿这个字段代替。 [RTXDI 打包记录](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/RtxdiParameters.h) · [RTXDI 坐标编码](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/Reservoir.hlsli#L126-L165)
+空蓄水池两张图都写全零，有效性只有一个真值来源：`lightData != 0`，与 `M > 0`、`weight > 0` 同进同出。`targetPdf` 是生成像素上的 $\hat p$，只用于 `weight * targetPdf` 的选点分数和读回验收；时域和空间合并需要的是目的地像素对样本重新求值的 $\hat p$，不能拿这个字段代替。 [RTXDI 打包记录](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/RtxdiParameters.h) · [RTXDI 坐标编码](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/Reservoir.hlsli#L126-L165)
 
-**为什么是图像而不是 `StructuredBuffer`。** 一张纹理格式最多四个 32 位分量，即 16 字节，所以 24 字节的记录至少两张平面；`elementSize` 任意是 `StructuredBuffer` 在容器这一维唯一的原生优势。而历史恰好是渲染图已经做掉的事：`ReadPreviousImage` 在缺失上一帧时给 stand-in 并把 `BindValid` 置 0，上一帧描述符与本帧不一致（改分辨率）时自动作废旧历史，生产者本帧缺席时直接断言。RTXDI 选 buffer 是因为它是库，只能用"一个 buffer 加三个 array 索引"自描述 pass 链和上一帧，资源还要应用侧创建；我们用名字表达同样的东西。性能维度两者打平：整屏写和同像素读在两种容器上都是合并的 16 字节加 8 字节访问，邻居读在图像上拿到硬件 swizzle，buffer 要手写 16×16 块线性才能对齐。两个平面还让梯度选点只读 B 平面。代价是每个 pass 多一个绑定，以及时域和空间落地后中间 array 会占渲染图的瞬态预算。 [上一帧读取的实现](../Engine/Code/RunTime/Feature/Render/RenderGraph/RenderGraphBuilder.cpp#L1425-L1474) · [RTXDI 历史数组轮换](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Source/ReSTIRDI.cpp)
+**为什么是图像而不是 `StructuredBuffer`。** 一张纹理格式最多四个 32 位分量，即 16 字节，所以 24 字节的记录至少两张图；`elementSize` 任意是 `StructuredBuffer` 在容器这一维唯一的原生优势。而历史恰好是渲染图已经做掉的事：`ReadPreviousImage` 在缺失上一帧时给 stand-in 并把 `BindValid` 置 0，上一帧描述符与本帧不一致（改分辨率）时自动作废旧历史，生产者本帧缺席时直接断言。RTXDI 选 buffer 是因为它是库，只能用"一个 buffer 加三个 array 索引"自描述 pass 链和上一帧，资源还要应用侧创建；我们用名字表达同样的东西。性能维度两者打平：整屏写和同像素读在两种容器上都是合并的 16 字节加 8 字节访问，邻居读在图像上拿到硬件 swizzle，buffer 要手写 16×16 块线性才能对齐。两张图分开还让梯度选点只读权重图。代价是每个 pass 多一个绑定，以及时域和空间落地后中间 array 会占渲染图的瞬态预算。 [上一帧读取的实现](../Engine/Code/RunTime/Feature/Render/RenderGraph/RenderGraphBuilder.cpp#L1425-L1474) · [RTXDI 历史数组轮换](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Source/ReSTIRDI.cpp)
 
 实现约束：
 
 1. 初始采样 pass 每帧无条件创建两张图像，只用 `lightingReady` 关掉 dispatch 和着色：读上一帧的 pass 只有在生产者本帧存在时才能声明读取。
 2. 每个像素都要写，天空、非 `SHADINGMODELID_DEFAULT_LIT` 和没有有效候选都写全零，因此不依赖 clear。
 3. 索引按绝对像素，Sobol 种子仍取像素坐标减去视图矩形起点。
-4. 接可见性复用时只把 B 平面换成 16 字节（记录 32 字节），A 平面和读取路径不动。
+4. 接可见性复用时只把权重图换成 16 字节（记录 32 字节），样本图和读取路径不动。
 
 | 阶段 | 写入 | 读取 |
 | --- | --- | --- |
@@ -353,7 +353,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 | 时域 | 初始采样写 `ReservoirInitial`，时域 Pass 写 `ReservoirTemporal` | 时域 Pass 读 `ReservoirInitial` 与上一帧 `ReservoirFinal`；空间 Pass 读 `ReservoirTemporal` |
 | 空间 | 空间 Pass 写 `ReservoirFinal` | 着色 Pass 与梯度 Pass 读最终蓄水池 |
 
-每个名字都是 A、B 两张图像；上一帧只对最终蓄水池声明读取。
+每个蓄水池是 Sample 和 Weights 两张图；上一帧只对最终蓄水池声明读取。
 
 着色时用样本引用和当帧的灯光记录重建 `LightSample`，从 G-buffer 重算 BRDF。第一版对需要原始方向检查的网格样本统一复测，蓄水池无需保存 `FoundByBrdf`。灯槽已销毁或三角形越界时重建失败，按空蓄水池着色。可见样本的 `hitT` 沿用当前世界空间灯距及上限，遮挡或空样本输出 0。`hitT` 只写入 RELAX 引导，后续接入可见性复用时再扩充可见性、屏幕偏移和帧龄字段。读回验收时检查灯槽、三角形和权重，同时考虑 UNORM16 坐标量化对灯内采点的影响。 [样本重建](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L229) · [RTXDI 最终距离](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/ShadingHelpers.hlsli#L60-L104)
 
