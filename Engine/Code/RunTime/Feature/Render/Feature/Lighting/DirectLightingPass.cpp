@@ -1,8 +1,6 @@
 #include "DirectLightingPass.h"
 #include "ReSTIRDIReservoir.h"
 
-#include <Binding/Geometry/GeometryBinding.h>
-#include <Binding/Instance/InstanceBinding.h>
 #include <Binding/Material/MaterialBinding.h>
 #include <Binding/Scene/SceneBinding.h>
 #include <Binding/View/ViewBinding.h>
@@ -13,11 +11,9 @@
 #include <Log/ILogSystem.h>
 #include <Pass/RenderPass.h>
 #include <RayTracing/RayTracingScene.h>
-#include <ReGIR/ReGIRParameters.h>
 #include <Resource/AssetManagerInterface.h>
 #include <Resource/Shader/ShaderAsset.h>
 #include <RHI/Pipeline/InputStreamLayoutBuilder.h>
-#include <RHI/Resource/Buffer/BufferViewDescriptor.h>
 #include <RHI/Resource/Image/ImageDescriptor.h>
 #include <View/ViewTags.h>
 #include <View/ViewportRenderSettings.h>
@@ -26,10 +22,6 @@ namespace Spark::Render
 {
     namespace
     {
-        constexpr uint32_t ReGIRSlotsPerCell = 64;
-        // ReGIRLightSlot in ReGIRParameters.hlsli.
-        constexpr uint32_t ReGIRLightSlotStride = 2 * sizeof(uint32_t) + sizeof(float);
-
         struct SceneTexture
         {
             const char* m_name;
@@ -86,16 +78,10 @@ namespace Spark::Render
                 // Import independently: a missing startup resource must not prevent
                 // the remaining imports from being registered this frame.
                 const bool hasLights = p.ImportShared<LightBufferTag>(RHI::AttachmentId("SceneLights"));
-                const bool hasLocalLights = p.ImportShared<ActiveLocalLightSlotBufferTag>(RHI::AttachmentId("ActiveLocalLightSlots"));
-                const bool hasDirectionalLights = p.ImportShared<DirectionalLightSlotBufferTag>(RHI::AttachmentId("DirectionalLightSlots"));
                 const bool hasScene = p.ImportShared<RayTracingSceneTag>(RHI::AttachmentId("LightingScene"));
-                const bool hasInstances = p.ImportShared<InstancePoolTag>(RHI::AttachmentId("LightingInstances"));
-                const bool hasGeometry = p.ImportShared<GeometryPoolTag>(RHI::AttachmentId("LightingGeometry"));
                 const bool hasMesh = p.ImportShared<MeshGeometryPoolTag>(RHI::AttachmentId("LightingMesh"));
-                const bool hasMaterials = p.ImportShared<MaterialPoolTag>(RHI::AttachmentId("LightingMaterials"));
                 p.ImportSharedSet<MaterialTextureTag>(RHI::AttachmentId("MaterialTextures"));
-                const bool ready = hasLights && hasLocalLights && hasDirectionalLights
-                    && hasScene && hasInstances && hasGeometry && hasMesh && hasMaterials;
+                const bool ready = hasLights && hasScene && hasMesh;
                 const auto size = p.GetRenderSize();
                 auto scope = p.Scope();
                 auto target = [&](const RHI::AttachmentId& name, RHI::Format format, const RHI::ClearValue& value)
@@ -130,36 +116,18 @@ namespace Spark::Render
                 scope.ReadImage(RHI::AttachmentId("GBufferShadowOriginOffset")).Bind(RHI::InputName("g_GBufferShadowOriginOffset"));
                 if (ready)
                 {
-                    // Direct shared imports derive their stages from the shader
-                    // input layout. Do not narrow a potentially multi-stage input.
                     scope.ReadBuffer(RHI::AttachmentId("SceneLights"));
-                    scope.ReadBuffer(RHI::AttachmentId("ActiveLocalLightSlots"));
-                    scope.ReadBuffer(RHI::AttachmentId("DirectionalLightSlots"));
                     scope.ReadAccelerationStructure(RHI::AttachmentId("LightingScene"));
-                    scope.ReadBuffer(RHI::AttachmentId("LightingInstances"));
-                    scope.ReadBuffer(RHI::AttachmentId("LightingGeometry"));
                     scope.ReadBuffer(RHI::AttachmentId("LightingMesh"));
-                    scope.ReadBuffer(RHI::AttachmentId("LightingMaterials"));
                     // Bindless textures have no directly bound input to infer from.
                     scope.ReadSet(RHI::AttachmentId("MaterialTextures")).Stage(RHI::AttachmentStage::FragmentShader);
-
-                    const RHI::AttachmentId parametersName("ReGIRParameters");
-                    p.ImportShared<ReGIRParameterBufferTag>(parametersName);
-                    auto& rhiContext = *RHI::RHIExecuteContext::Current();
-                    const auto parameters = FindReadyResource<ReGIRParameterBufferTag>(rhiContext);
-                    const uint32_t slotCount = rhiContext.Get<ReGIRCellCount>(parameters).m_count * ReGIRSlotsPerCell;
-                    scope.ReadBuffer(parametersName);
-                    scope.ReadBuffer(RHI::AttachmentId("ReGIRLightSlots"))
-                        .View(RHI::BufferViewDescriptor::CreateStructured(0, slotCount, ReGIRLightSlotStride))
-                        .Bind(RHI::InputName("g_ReGIRLightSlots"));
-                    // Temporary: the record ReSTIRDISamplingPass wrote, compared in the shader.
+                    // The record ReSTIRDISamplingPass wrote for this pixel.
                     scope.ReadImage(ReSTIRDIReservoirs::FinalSample)
                         .Bind(RHI::InputName("g_ReservoirSample"));
                     scope.ReadImage(ReSTIRDIReservoirs::FinalWeights)
                         .Bind(RHI::InputName("g_ReservoirWeights"));
                 }
                 scope.Constant(RHI::InputName("lightingReady"), ready ? 1u : 0u);
-                scope.Constant(RHI::InputName("reGIRSlotsPerCell"), ReGIRSlotsPerCell);
                 scope.Sampler(RHI::InputName("g_MaterialSampler"), RHI::SamplerState::Create(
                     RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Wrap));
                 scope.Draw(RHI::DrawLinear(3, 0));

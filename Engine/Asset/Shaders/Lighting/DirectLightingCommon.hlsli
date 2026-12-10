@@ -40,4 +40,34 @@ ReSTIRDIReservoir MakeReservoirFromSelected(WeightedDirectLightSample selected)
     return MakeReSTIRDIReservoir(selected.Light.Location, selected.Target, selected.Weight, 1u);
 }
 
+// The sample a reservoir record names, reconstructed for the current surface. False for an
+// empty record, or one whose light no longer exists here. FoundByBrdf is false because the
+// record does not store it, so an emissive mesh sample always rechecks its original
+// direction in ShadeDirectLightSample.
+bool ReconstructDirectLightingSample(DirectLightingSurface surface, ReSTIRDIReservoir reservoir,
+    SamplerState materialSampler, out WeightedDirectLightSample selected)
+{
+    selected = (WeightedDirectLightSample)0;
+    if (!IsValidReSTIRDIReservoir(reservoir))
+    {
+        return false;
+    }
+
+    const LightSamplingContext context = MakeDirectLightingSamplingContext(surface.Geometry.WorldPosition);
+    LightSample light;
+    if (!ReconstructLightSample(context, MakeReSTIRDIReservoirLocation(reservoir),
+            GetLight(GetReSTIRDIReservoirLightSlot(reservoir)), materialSampler, light)
+        || !(light.Pdf > 0.0) || !any(light.Radiance > 0.0))
+    {
+        return false;
+    }
+
+    selected.Light = light;
+    selected.Brdf = EvaluateRayTracingBRDF(surface.Material, surface.ViewDirection, light.Direction);
+    selected.Weight = reservoir.weight;
+    selected.Target = reservoir.targetPdf;
+    selected.FoundByBrdf = false;
+    return true;
+}
+
 #endif // SPARK_LIB_DIRECT_LIGHTING_COMMON_HLSLI
