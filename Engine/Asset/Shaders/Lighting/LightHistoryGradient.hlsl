@@ -6,6 +6,7 @@
 #include <Shaders/ViewBindings.hlsli>
 #include <Shaders/Lib/DeferredShadingCommon.hlsli>
 #include <Shaders/Lib/RayTracing/RayTracingLighting.hlsli>
+#include <Shaders/Lib/Sample/ReSTIRDIReservoir.hlsli>
 #include <Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli>
 #include "DirectLightingSignal.hlsli"
 
@@ -18,6 +19,7 @@ struct ScopeParameters
     uint  previousDepthValid;
     uint  previousMaterialValid;
     uint  previousSceneValid;
+    uint  previousReservoirValid;
     uint  lightingReady;
     float depthRejectionBias;
 };
@@ -42,6 +44,11 @@ Texture2D<float4>            g_PreviousGBufferBaseColor   : register(t15, space2
 RaytracingAccelerationStructure g_CurrentScene           : register(t16, space2);
 Texture2D<float4>            g_PreviousGBufferGeometricNormal    : register(t17, space2);
 Texture2D<float4>            g_PreviousGBufferShadowOriginOffset : register(t18, space2);
+// The reservoir records: selection compares the visible target score each frame actually
+// produced on this surface, which a shadow or a light change moves even where another pixel
+// in the block is far brighter. Only the weights plane carries it.
+Texture2D<uint4>             g_ReservoirWeights           : register(t19, space2);
+Texture2D<uint4>             g_PreviousReservoirWeights   : register(t20, space2);
 
 // xy: contribution delta, zw: corresponding brighter reference per signal.
 RWTexture2D<float4> g_Gradient : register(u0, space2);
@@ -72,6 +79,18 @@ bool LoadCandidate(Texture2D<uint2> identity, Texture2D<float4> data, int2 pixel
     luminance = data.Load(int3(pixel, 0)).zw;
     return true;
 }
+
+// How much light this record's sample actually delivered here: the unoccluded target score the
+// sampling pass measured, scaled by the visibility the shading pass measured. Zero for an empty
+// or occluded record, which is what makes a shadow appear as a change.
+float VisibleReservoirScore(ReSTIRDIReservoir reservoir)
+{
+    return IsReSTIRDIReservoirVisible(reservoir) ? reservoir.targetPdf : 0.0;
+}
+
+// How much of a probe's score comes from brightness rather than from the change itself. Without
+// it a block whose pixels are all static still picks its brightest pixel, as before.
+static const float kProbeScoreBias = 0.01;
 
 float3 PreviousViewUVToWorld(ViewData view, float2 previousViewUV, float deviceZ)
 {
@@ -266,6 +285,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     validation.DepthRejectionBias = g_Scope.depthRejectionBias;
     validation.MotionRejectionPixels = 0.0;
     const bool previousSamplesReady = g_Scope.previousSamplesValid != 0 && g_Scope.previousSampleDataValid != 0;
+    const bool previousReservoirReady = g_Scope.previousReservoirValid != 0;
 
     // The block's brightest cached sample on either side. The current side has to beat both
     // the running best and its own previous side, so a tie goes to the previous frame.
@@ -332,31 +352,43 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             const bool hasPrevious = previousSamplesReady
                 && LoadCandidate(g_PreviousSampleIdentity, g_PreviousSampleData, previousPixel, true,
                     previousSlot, previousLuminance);
-            const float currentScore = hasCurrent ? max(currentLuminance.x, currentLuminance.y) : 0.0;
-            const float previousScore = hasPrevious ? max(previousLuminance.x, previousLuminance.y) : 0.0;
+            if (!hasCurrent && !hasPrevious)
+            {
+                continue;
+            }
 
-            if (currentScore > best.Score && currentScore > previousScore)
+            // Rank by the distrust this pixel would generate, weighted by how much light is at
+            // stake. change^2 / brightness is "relative change times absolute change": a shadow
+            // that just appeared on a dim pixel beats sampling noise on a static pixel that
+            // merely happens to be far brighter, which max(brightness) alone never caught. The
+            // score comes from the records' visible target score; without a previous record it
+            // falls back to brightness alone, as it was before.
+            const float currentVisible = VisibleReservoirScore(
+                LoadReSTIRDIReservoirWeights(g_ReservoirWeights, pixel));
+            const float previousVisible = previousReservoirReady
+                ? VisibleReservoirScore(LoadReSTIRDIReservoirWeights(g_PreviousReservoirWeights, previousPixel))
+                : currentVisible;
+            const float brightness = max(currentVisible, previousVisible);
+            const float change = abs(currentVisible - previousVisible);
+            const float score = previousReservoirReady
+                ? change * change / (brightness + kProbeScoreBias)
+                : brightness;
+            if (!(score > best.Score))
             {
-                best.Receiver = receiver;
-                best.PreviousPixel = previousPixel;
-                best.PreviousViewUV = previousViewUV;
-                best.PreviousViewZ = previousViewZ;
-                best.Slot = currentSlot;
-                best.Luminance = currentLuminance;
-                best.Score = currentScore;
-                best.FromPrevious = false;
+                continue;
             }
-            else if (previousScore > best.Score)
-            {
-                best.Receiver = receiver;
-                best.PreviousPixel = previousPixel;
-                best.PreviousViewUV = previousViewUV;
-                best.PreviousViewZ = previousViewZ;
-                best.Slot = previousSlot;
-                best.Luminance = previousLuminance;
-                best.Score = previousScore;
-                best.FromPrevious = true;
-            }
+
+            // Both frames describe the same change, so probe the sample that carried more
+            // light here: its re-evaluation is the one that shows what changed.
+            const bool probePrevious = hasPrevious && (!hasCurrent || previousVisible > currentVisible);
+            best.Receiver = receiver;
+            best.PreviousPixel = previousPixel;
+            best.PreviousViewUV = previousViewUV;
+            best.PreviousViewZ = previousViewZ;
+            best.Slot = probePrevious ? previousSlot : currentSlot;
+            best.Luminance = probePrevious ? previousLuminance : currentLuminance;
+            best.Score = score;
+            best.FromPrevious = probePrevious;
         }
     }
 

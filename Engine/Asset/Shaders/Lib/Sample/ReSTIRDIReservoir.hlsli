@@ -161,6 +161,14 @@ void StoreReSTIRDIReservoirVisibility(RWTexture2D<uint4> weightsPlane, int2 pixe
     weightsPlane[pixel] = PackReSTIRDIReservoirWeights(reservoir);
 }
 
+// The weights half of a record, for a consumer that needs only the score and the visibility.
+// The sample words stay empty, so IsValidReSTIRDIReservoir is false on the result: a consumer
+// that needs the sample reference reads the sample plane too.
+ReSTIRDIReservoir LoadReSTIRDIReservoirWeights(Texture2D<uint4> weightsPlane, int2 pixel)
+{
+    return UnpackReSTIRDIReservoir(uint4(0u, 0u, 0u, 0u), weightsPlane.Load(int3(pixel, 0)));
+}
+
 ReSTIRDIReservoir LoadReSTIRDIReservoir(Texture2D<uint4> samplePlane, Texture2D<uint4> weightsPlane,
     int2 pixel)
 {

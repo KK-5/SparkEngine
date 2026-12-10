@@ -350,7 +350,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 3. 索引按绝对像素，Sobol 种子仍取像素坐标减去视图矩形起点。
 4. `packedVisibility` 现在只用 bit 0；接可见性复用时把帧龄和屏幕偏差放进同一个字的其余位，记录布局不动。
 5. 着色 pass 的前置条件比采样窄：它只需要灯记录、TLAS 和网格几何，因为采样 gate 失败时写的是空记录，读回后自然不着色。两个 pass 的 ready 不必同步。
-6. 删掉 shader 里的一段代码后，pass 里对应的读取声明要一起删：渲染图按反射后的 layout 校验 space，未使用资源会被 DXC 从反射里剔除。
+6. 删掉 shader 里的一段代码后，pass 里对应的读取声明要一起删：渲染图按反射后的 layout 校验 space，未使用资源会被 DXC 从反射里剔除。只消费记录一部分的 pass 也只声明那一张图——梯度选点只读权重图，所以它不声明样本图。
 
 | 阶段 | 写入 | 读取 |
 | --- | --- | --- |
@@ -371,7 +371,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 | `SampleData.xy` | 最终蓄水池解码后的 `uvData` |
 | `SampleData.zw` | 对获选探针在前后两帧重新着色，现场计算漫反射和镜面亮度 |
 
-`LightHistoryGradientPass` 读取前后两帧的最终蓄水池：当前帧读当帧图像，上一帧读同一名字的 `ReadPreviousImage`，上一帧缺失时 `BindValid` 给出无效标记，整块写出零梯度。每个 2×2 块先从有有效表面配对的记录中选出一个探针。首版用 `weight * targetPdf` 作为选点分数，它表示样本的未遮挡亮度估计。表面配对先沿用现有 G-buffer 重投影，接入时域复用后再使用它记录的历史来源坐标。 [当前目标评分和权重](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L111) · [现有历史配对与选点](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L299)
+`LightHistoryGradientPass` 读取前后两帧的最终蓄水池：当前帧读当帧图像，上一帧读同一名字的 `ReadPreviousImage`，上一帧缺失时 `BindValid` 给出无效标记，整块写出零梯度。每个 2×2 块先从有有效表面配对的记录中选出一个探针。选点分数取 $\Delta^2 / (\max(V\hat p_{\mathrm{cur}}, V\hat p_{\mathrm{prev}}) + 0.01)$，其中 $\Delta$ 是两帧 $V\hat p$ 之差、$V\hat p$ 由记录的可见性位乘目标评分得到：这个分数等于"相对变化乘绝对变化"，刚被遮挡或刚被照亮的暗像素会赢过块内只是采样抖动的高光；没有上一帧记录时退化为纯亮度。表面配对先沿用现有 G-buffer 重投影，接入时域复用后再使用它记录的历史来源坐标。 [当前目标评分和权重](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L111) · [现有历史配对与选点](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L299)
 
 用选中的**同一个样本引用**在两帧分别求值。每次用对应帧的灯光记录重建同一个灯面采样点，在该帧接收点的位置，用该帧 TLAS 查询可见性，再用主着色共用的 BRDF 和贡献计算得到漫反射、镜面 RGB。来源帧使用它实际着色时的表面数据，验收时核对两路 RGB 能否复现主着色结果。另一帧按接收点运动重建位置，沿用来源帧的材质和观察方向来测光照变化。两次结果分别取亮度，计算差值和参考亮度，复用现有梯度滤波和置信度转换。复测沿用现有口径：入射亮度除以条件 PDF，不含 $W$、MIS 和选择 PMF，蓄水池只提供样本引用和选点分数；是否改成 RTXDI 那种带 $W$ 的口径，等接入时域复用后再评估。 [当前直接光贡献计算](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L55) · [跨帧 TLAS 查询](../Engine/Asset/Shaders/Lighting/LightHistoryGradient.hlsl#L226)
 

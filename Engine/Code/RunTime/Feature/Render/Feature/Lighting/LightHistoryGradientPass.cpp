@@ -1,4 +1,5 @@
 #include "LightHistoryGradientPass.h"
+#include "ReSTIRDIReservoir.h"
 
 #include <Binding/Scene/SceneBinding.h>
 #include <Binding/View/ViewBinding.h>
@@ -155,6 +156,13 @@ namespace Spark::Render
                 scope.ReadPreviousImage(Signal::LightSampleDataName())
                     .Bind(RHI::InputName("g_PreviousSampleData"))
                     .BindValid(RHI::InputName("previousSampleDataValid"));
+                // The reservoir records: probe selection compares the visible target score of
+                // the two frames, and only the weights plane carries it. The probe itself still
+                // comes from the signals above.
+                scope.ReadImage(ReSTIRDIReservoirs::FinalWeights).Bind(RHI::InputName("g_ReservoirWeights"));
+                scope.ReadPreviousImage(ReSTIRDIReservoirs::FinalWeights)
+                    .Bind(RHI::InputName("g_PreviousReservoirWeights"))
+                    .BindValid(RHI::InputName("previousReservoirValid"));
                 scope.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
                     .Bind(RHI::InputName("g_Depth"));
                 scope.ReadPreviousImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
