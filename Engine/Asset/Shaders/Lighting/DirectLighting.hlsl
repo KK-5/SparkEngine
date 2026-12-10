@@ -4,6 +4,7 @@
 #include <Shaders/Lib/DeferredShadingCommon.hlsli>
 #include <Shaders/Lib/Velocity.hlsli>
 #include <Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli>
+#include <Shaders/Lib/Sample/ReSTIRDIReservoir.hlsli>
 #include "DirectLightingSignal.hlsli"
 
 struct ScopeParameters
