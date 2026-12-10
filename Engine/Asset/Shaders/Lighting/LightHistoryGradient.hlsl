@@ -14,8 +14,6 @@ struct ScopeParameters
 {
     uint  viewIndex;
     uint  probeBlockSize;
-    uint  previousSamplesValid;
-    uint  previousSampleDataValid;
     uint  previousDepthValid;
     uint  previousMaterialValid;
     uint  previousSceneValid;
@@ -25,60 +23,42 @@ struct ScopeParameters
 };
 #include <Shaders/ScopeBindings.hlsli>
 
-Texture2D<uint2>             g_SampleIdentity             : register(t0, space2);
-Texture2D<float4>            g_SampleData                 : register(t1, space2);
-Texture2D<uint2>             g_PreviousSampleIdentity     : register(t2, space2);
-Texture2D<float4>            g_PreviousSampleData         : register(t3, space2);
-Texture2D<float>             g_Depth                      : register(t4, space2);
-Texture2D<float4>            g_Velocity                   : register(t5, space2);
-Texture2D<float>             g_PreviousDepth              : register(t6, space2);
-Texture2D<float4>            g_GBufferNormal              : register(t7, space2);
-Texture2D<float4>            g_GBufferSurface             : register(t8, space2);
-Texture2D<float4>            g_GBufferBaseColor           : register(t9, space2);
-Texture2D<float4>            g_GBufferGeometricNormal     : register(t10, space2);
-Texture2D<float4>            g_GBufferShadowOriginOffset  : register(t11, space2);
-RaytracingAccelerationStructure g_PreviousScene          : register(t12, space2);
-Texture2D<float4>            g_PreviousGBufferNormal      : register(t13, space2);
-Texture2D<float4>            g_PreviousGBufferSurface     : register(t14, space2);
-Texture2D<float4>            g_PreviousGBufferBaseColor   : register(t15, space2);
-RaytracingAccelerationStructure g_CurrentScene           : register(t16, space2);
-Texture2D<float4>            g_PreviousGBufferGeometricNormal    : register(t17, space2);
-Texture2D<float4>            g_PreviousGBufferShadowOriginOffset : register(t18, space2);
-// The reservoir records: selection compares the visible target score each frame actually
-// produced on this surface, which a shadow or a light change moves even where another pixel
-// in the block is far brighter. Only the weights plane carries it.
-Texture2D<uint4>             g_ReservoirWeights           : register(t19, space2);
-Texture2D<uint4>             g_PreviousReservoirWeights   : register(t20, space2);
+Texture2D<float>             g_Depth                      : register(t0, space2);
+Texture2D<float4>            g_Velocity                   : register(t1, space2);
+Texture2D<float>             g_PreviousDepth              : register(t2, space2);
+Texture2D<float4>            g_GBufferNormal              : register(t3, space2);
+Texture2D<float4>            g_GBufferSurface             : register(t4, space2);
+Texture2D<float4>            g_GBufferBaseColor           : register(t5, space2);
+Texture2D<float4>            g_GBufferGeometricNormal     : register(t6, space2);
+Texture2D<float4>            g_GBufferShadowOriginOffset  : register(t7, space2);
+RaytracingAccelerationStructure g_PreviousScene          : register(t8, space2);
+Texture2D<float4>            g_PreviousGBufferNormal      : register(t9, space2);
+Texture2D<float4>            g_PreviousGBufferSurface     : register(t10, space2);
+Texture2D<float4>            g_PreviousGBufferBaseColor   : register(t11, space2);
+RaytracingAccelerationStructure g_CurrentScene           : register(t12, space2);
+Texture2D<float4>            g_PreviousGBufferGeometricNormal    : register(t13, space2);
+Texture2D<float4>            g_PreviousGBufferShadowOriginOffset : register(t14, space2);
+// The reservoir records: selection compares the visible target score of the two frames, and the
+// probe itself is the record's sample, rebuilt on both frames' surfaces.
+Texture2D<uint4>             g_ReservoirSample            : register(t15, space2);
+Texture2D<uint4>             g_ReservoirWeights           : register(t16, space2);
+Texture2D<uint4>             g_PreviousReservoirSample    : register(t17, space2);
+Texture2D<uint4>             g_PreviousReservoirWeights   : register(t18, space2);
+SamplerState                 g_MaterialSampler            : register(s0, space2);
 
 // xy: contribution delta, zw: corresponding brighter reference per signal.
 RWTexture2D<float4> g_Gradient : register(u0, space2);
 
 struct ProbeCandidate
 {
-    TemporalSurface Receiver;
-    int2            PreviousPixel;
-    float2          PreviousViewUV;
-    float           PreviousViewZ;
-    uint            Slot;
-    float2          Luminance;
-    float           Score;
-    bool            FromPrevious;
+    TemporalSurface   Receiver;
+    int2              PreviousPixel;
+    float2            PreviousViewUV;
+    float             PreviousViewZ;
+    ReSTIRDIReservoir Reservoir;
+    float             Score;
+    bool              FromPrevious;
 };
-
-// A pixel's cached sample, if this pass can re-evaluate that kind of light.
-bool LoadCandidate(Texture2D<uint2> identity, Texture2D<float4> data, int2 pixel, bool previousFrame,
-    out uint slot, out float2 luminance)
-{
-    const uint packed = identity.Load(int3(pixel, 0)).x;
-    slot = packed - 1u;
-    luminance = 0.0;
-    if (packed == 0u || !IsAnalyticLight(GetLightBySlot(slot, previousFrame).type))
-    {
-        return false;
-    }
-    luminance = data.Load(int3(pixel, 0)).zw;
-    return true;
-}
 
 // How much light this record's sample actually delivered here: the unoccluded target score the
 // sampling pass measured, scaled by the visibility the shading pass measured. Zero for an empty
@@ -88,9 +68,77 @@ float VisibleReservoirScore(ReSTIRDIReservoir reservoir)
     return IsReSTIRDIReservoirVisible(reservoir) ? reservoir.targetPdf : 0.0;
 }
 
-// How much of a probe's score comes from brightness rather than from the change itself. Without
-// it a block whose pixels are all static still picks its brightest pixel, as before.
+// The bias under the change^2/brightness score: a dim pixel whose lighting changed beats
+// sampling noise on a static pixel that merely happens to be far brighter.
 static const float kProbeScoreBias = 0.01;
+
+// One frame's view of a paired surface: its material, position, eye, and the geometric surface
+// that frame rasterized.
+struct ProbeSurface
+{
+    GBufferData Gbuffer;
+    float3      WorldPosition;
+    float3      Eye;
+    float3      GeometricNormal;
+    float3      ShadowOriginOffset;
+};
+
+ProbeSurface LoadProbeSurface(bool previousFrame, int2 pixel, float3 worldPosition, float3 eye)
+{
+    ProbeSurface surface;
+    if (previousFrame)
+    {
+        surface.Gbuffer = DecodeGBufferData(g_PreviousGBufferNormal, g_PreviousGBufferSurface,
+            g_PreviousGBufferBaseColor, pixel);
+    }
+    else
+    {
+        surface.Gbuffer = DecodeGBufferData(g_GBufferNormal, g_GBufferSurface, g_GBufferBaseColor, pixel);
+    }
+    surface.WorldPosition = worldPosition;
+    surface.Eye = eye;
+    const float4 geometricNormal = previousFrame
+        ? g_PreviousGBufferGeometricNormal.Load(int3(pixel, 0))
+        : g_GBufferGeometricNormal.Load(int3(pixel, 0));
+    const float4 shadowOrigin = previousFrame
+        ? g_PreviousGBufferShadowOriginOffset.Load(int3(pixel, 0))
+        : g_GBufferShadowOriginOffset.Load(int3(pixel, 0));
+    surface.GeometricNormal = normalize(DecodeNormal(geometricNormal.xyz));
+    surface.ShadowOriginOffset = shadowOrigin.xyz;
+    return surface;
+}
+
+// The sample's per-lobe incident luminance on one frame's surface: the material of the frame
+// that shaded the sample applied to the light's radiance, with no sampling weight. Visibility is
+// the caller's: the stored one for the source frame, a fresh ray for the other frame.
+bool EvaluateSampleLuminance(ProbeSurface surface, RayTracingMaterial material, float3 viewDirection,
+    LightSampleLocation location, LightData lightRecord, out LightSample light, out float2 luminance)
+{
+    light = (LightSample)0;
+    luminance = 0.0;
+    if (lightRecord.type == LIGHT_TYPE_INVALID)
+    {
+        return false;
+    }
+    LightSamplingContext context;
+    context.WorldPosition = surface.WorldPosition;
+    context.MaterialMipLevel = 0.0;
+    context.TwoSidedEmission = true;
+    if (!ReconstructLightSample(context, location, lightRecord, g_MaterialSampler, light)
+        || !any(light.Radiance > 0.0))
+    {
+        return false;
+    }
+    // A shadow-origin offset means the surface must not bound the light's half space.
+    if (!any(surface.ShadowOriginOffset != 0.0) && dot(surface.GeometricNormal, light.Direction) <= 0.0)
+    {
+        return false;
+    }
+    const BRDFResult brdf = EvaluateRayTracingBRDF(material, viewDirection, light.Direction);
+    luminance = float2(LuminanceRec709(brdf.Diffuse * light.Radiance),
+        LuminanceRec709(brdf.Specular * light.Radiance));
+    return true;
+}
 
 float3 PreviousViewUVToWorld(ViewData view, float2 previousViewUV, float deviceZ)
 {
@@ -135,22 +183,8 @@ float3 PreviousReceiverPosition(ViewData view, TemporalSurface surface, float2 p
 void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
 {
     const bool targetPrevious = !probe.FromPrevious;
-
-    // The material belongs to the frame the sample came from, so both shadings use one BRDF.
-    GBufferData gbuffer;
-    if (probe.FromPrevious)
-    {
-        gbuffer = DecodeGBufferData(g_PreviousGBufferNormal, g_PreviousGBufferSurface,
-            g_PreviousGBufferBaseColor, probe.PreviousPixel);
-    }
-    else
-    {
-        gbuffer = DecodeGBufferData(g_GBufferNormal, g_GBufferSurface, g_GBufferBaseColor, probe.Receiver.Pixel);
-    }
-    if (gbuffer.ShadingModelID != SHADINGMODELID_DEFAULT_LIT)
-    {
-        return;
-    }
+    const int2 sourcePixel = probe.FromPrevious ? probe.PreviousPixel : probe.Receiver.Pixel;
+    const int2 targetPixel = targetPrevious ? probe.PreviousPixel : probe.Receiver.Pixel;
 
     const float3 currentWorldPosition = SvPositionToWorld(
         view, float4(float2(probe.Receiver.Pixel) + 0.5, probe.Receiver.DeviceZ, 1.0));
@@ -181,80 +215,67 @@ void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
         return;
     }
 
-    const LightData targetLight = GetLightBySlot(probe.Slot, targetPrevious);
-    const float4 record = probe.FromPrevious
-        ? g_PreviousSampleData.Load(int3(probe.PreviousPixel, 0))
-        : g_SampleData.Load(int3(probe.Receiver.Pixel, 0));
-    LightSampleLocation location;
-    location.LightSlotId = probe.Slot;
-    location.PrimitiveIndex = 0u;
-    location.Coordinates = record.xy;
-
-    // Geometric surface of the frame that shaded the sample: the geometric normal bounds the
-    // light's half space and the shadow origin offset displaces the ray start, so both belong
-    // to the frame whose luminance is being compared against.
-    float4 geometricNormalSample;
-    float4 shadowOriginSample;
-    if (probe.FromPrevious)
+    const ProbeSurface sourceSurface = LoadProbeSurface(
+        probe.FromPrevious, sourcePixel, sourceWorldPosition, sourceEye);
+    if (sourceSurface.Gbuffer.ShadingModelID != SHADINGMODELID_DEFAULT_LIT)
     {
-        geometricNormalSample = g_PreviousGBufferGeometricNormal.Load(int3(probe.PreviousPixel, 0));
-        shadowOriginSample = g_PreviousGBufferShadowOriginOffset.Load(int3(probe.PreviousPixel, 0));
-    }
-    else
-    {
-        geometricNormalSample = g_GBufferGeometricNormal.Load(int3(probe.Receiver.Pixel, 0));
-        shadowOriginSample = g_GBufferShadowOriginOffset.Load(int3(probe.Receiver.Pixel, 0));
-    }
-    GeometrySurface surface = (GeometrySurface)0;
-    surface.WorldPosition = targetWorldPosition;
-    surface.WorldGeometricNormal = normalize(DecodeNormal(geometricNormalSample.xyz));
-    const float3 shadowOriginOffset = shadowOriginSample.xyz;
-
-    LightSamplingContext context;
-    context.WorldPosition = targetWorldPosition;
-    context.MaterialMipLevel = 0.0;
-    context.TwoSidedEmission = true;
-    LightSample lightSample;
-    if (targetLight.type == LIGHT_TYPE_INVALID
-        || !ReconstructAnalyticLightSample(context, location, DecodeAnalyticLight(targetLight), lightSample)
-        || (!any(shadowOriginOffset != 0.0) && dot(surface.WorldGeometricNormal, lightSample.Direction) <= 0.0)
-        || !(lightSample.Pdf > 0.0) || !any(lightSample.Radiance > 0.0))
-    {
-        // The target frame contributes nothing: the whole cached value is the change.
-        gradient = float4(probe.Luminance, probe.Luminance);
         return;
     }
+    const ProbeSurface targetSurface = LoadProbeSurface(targetPrevious, targetPixel, targetWorldPosition,
+        targetPrevious ? mul(view.prevInvView, viewOrigin).xyz : mul(view.invView, viewOrigin).xyz);
 
+    // The material and the view direction belong to the frame that shaded the sample, so a
+    // material change cannot read as a lighting change.
     RayTracingMaterial material = (RayTracingMaterial)0;
-    material.WorldNormal = normalize(gbuffer.WorldNormal);
-    material.Inputs.Roughness = gbuffer.Roughness;
-    material.DiffuseColor = gbuffer.DiffuseColor;
-    material.SpecularColor = gbuffer.SpecularColor;
+    material.WorldNormal = normalize(sourceSurface.Gbuffer.WorldNormal);
+    material.Inputs.Roughness = sourceSurface.Gbuffer.Roughness;
+    material.DiffuseColor = sourceSurface.Gbuffer.DiffuseColor;
+    material.SpecularColor = sourceSurface.Gbuffer.SpecularColor;
+    const float3 sourceViewDirection = normalize(sourceSurface.Eye - sourceSurface.WorldPosition);
 
-    // Hold the source view direction fixed so camera motion does not become a lighting change.
-    const BRDFResult brdf = EvaluateRayTracingBRDF(
-        material, normalize(sourceEye - sourceWorldPosition), lightSample.Direction);
-    // Same conditional PDF as the cached estimate. The selection PMF and the MIS weight
-    // belong to the shaded output and would introduce unrelated changes here.
-    const float3 incident = lightSample.Radiance / lightSample.Pdf;
-    const float2 unoccluded = float2(
-        LuminanceRec709(brdf.Diffuse * incident), LuminanceRec709(brdf.Specular * incident));
-
-    float2 contribution = unoccluded;
-    RayTracingLightingSettings settings;
-    settings.RayBias = max(1e-4, max(abs(targetWorldPosition.x),
-        max(abs(targetWorldPosition.y), abs(targetWorldPosition.z))) * 2e-6);
-    settings.MaxDistance = 1e30;
-    settings.InstanceMask = 0xFF;
-    RayDesc ray;
-    if (any(unoccluded > 0.0) && MakeSampledLightShadowRay(surface, lightSample, settings, shadowOriginOffset, ray))
+    // Source frame: the visibility is the one the shading pass measured, which the record stores.
+    const LightSampleLocation location = MakeReSTIRDIReservoirLocation(probe.Reservoir);
+    LightSample sourceLight;
+    float2 sourceLuminance;
+    if (!EvaluateSampleLuminance(sourceSurface, material, sourceViewDirection, location,
+            GetLightBySlot(location.LightSlotId, probe.FromPrevious), sourceLight, sourceLuminance)
+        || !IsReSTIRDIReservoirVisible(probe.Reservoir))
     {
-        const bool visible = targetPrevious
-            ? TraceOpaqueVisibility(g_PreviousScene, ray, 0xFF)
-            : TraceOpaqueVisibility(g_CurrentScene, ray, 0xFF);
-        contribution = visible ? unoccluded : 0.0;
+        sourceLuminance = 0.0;
     }
-    gradient = float4(abs(probe.Luminance - contribution), max(probe.Luminance, contribution));
+
+    // Target frame: the same sample rebuilt on the other frame's surface and tested against that
+    // frame's scene. This difference is what the gradient reports.
+    LightSample targetLight;
+    float2 targetLuminance;
+    if (!EvaluateSampleLuminance(targetSurface, material, sourceViewDirection, location,
+            GetLightBySlot(location.LightSlotId, targetPrevious), targetLight, targetLuminance))
+    {
+        targetLuminance = 0.0;
+    }
+    else if (any(targetLuminance > 0.0))
+    {
+        RayTracingLightingSettings settings;
+        settings.RayBias = max(1e-4, max(abs(targetWorldPosition.x),
+            max(abs(targetWorldPosition.y), abs(targetWorldPosition.z))) * 2e-6);
+        settings.MaxDistance = 1e30;
+        settings.InstanceMask = 0xFF;
+        GeometrySurface geometry = (GeometrySurface)0;
+        geometry.WorldPosition = targetSurface.WorldPosition;
+        geometry.WorldGeometricNormal = targetSurface.GeometricNormal;
+        RayDesc ray;
+        if (MakeSampledLightShadowRay(geometry, targetLight, settings, targetSurface.ShadowOriginOffset, ray))
+        {
+            const bool visible = targetPrevious
+                ? TraceOpaqueVisibility(g_PreviousScene, ray, settings.InstanceMask)
+                : TraceOpaqueVisibility(g_CurrentScene, ray, settings.InstanceMask);
+            if (!visible)
+            {
+                targetLuminance = 0.0;
+            }
+        }
+    }
+    gradient = float4(abs(sourceLuminance - targetLuminance), max(sourceLuminance, targetLuminance));
 }
 
 [numthreads(8, 8, 1)]
@@ -284,7 +305,6 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     validation.HistoryResourcesValid = true;
     validation.DepthRejectionBias = g_Scope.depthRejectionBias;
     validation.MotionRejectionPixels = 0.0;
-    const bool previousSamplesReady = g_Scope.previousSamplesValid != 0 && g_Scope.previousSampleDataValid != 0;
     const bool previousReservoirReady = g_Scope.previousReservoirValid != 0;
 
     // The block's brightest cached sample on either side. The current side has to beat both
@@ -343,15 +363,16 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
                 continue;
             }
 
-            uint currentSlot;
-            float2 currentLuminance;
-            const bool hasCurrent = LoadCandidate(
-                g_SampleIdentity, g_SampleData, pixel, false, currentSlot, currentLuminance);
-            uint previousSlot = 0u;
-            float2 previousLuminance = 0.0;
-            const bool hasPrevious = previousSamplesReady
-                && LoadCandidate(g_PreviousSampleIdentity, g_PreviousSampleData, previousPixel, true,
-                    previousSlot, previousLuminance);
+            const ReSTIRDIReservoir currentRecord = LoadReSTIRDIReservoir(
+                g_ReservoirSample, g_ReservoirWeights, pixel);
+            ReSTIRDIReservoir previousRecord = EmptyReSTIRDIReservoir();
+            if (previousReservoirReady)
+            {
+                previousRecord = LoadReSTIRDIReservoir(
+                    g_PreviousReservoirSample, g_PreviousReservoirWeights, previousPixel);
+            }
+            const bool hasCurrent = IsValidReSTIRDIReservoir(currentRecord);
+            const bool hasPrevious = IsValidReSTIRDIReservoir(previousRecord);
             if (!hasCurrent && !hasPrevious)
             {
                 continue;
@@ -363,11 +384,8 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             // merely happens to be far brighter, which max(brightness) alone never caught. The
             // score comes from the records' visible target score; without a previous record it
             // falls back to brightness alone, as it was before.
-            const float currentVisible = VisibleReservoirScore(
-                LoadReSTIRDIReservoirWeights(g_ReservoirWeights, pixel));
-            const float previousVisible = previousReservoirReady
-                ? VisibleReservoirScore(LoadReSTIRDIReservoirWeights(g_PreviousReservoirWeights, previousPixel))
-                : currentVisible;
+            const float currentVisible = VisibleReservoirScore(currentRecord);
+            const float previousVisible = VisibleReservoirScore(previousRecord);
             const float brightness = max(currentVisible, previousVisible);
             const float change = abs(currentVisible - previousVisible);
             const float score = previousReservoirReady
@@ -385,8 +403,14 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             best.PreviousPixel = previousPixel;
             best.PreviousViewUV = previousViewUV;
             best.PreviousViewZ = previousViewZ;
-            best.Slot = probePrevious ? previousSlot : currentSlot;
-            best.Luminance = probePrevious ? previousLuminance : currentLuminance;
+            if (probePrevious)
+            {
+                best.Reservoir = previousRecord;
+            }
+            else
+            {
+                best.Reservoir = currentRecord;
+            }
             best.Score = score;
             best.FromPrevious = probePrevious;
         }

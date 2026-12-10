@@ -1,10 +1,11 @@
 #include "LightHistoryGradientPass.h"
 #include "ReSTIRDIReservoir.h"
 
+#include <Binding/Material/MaterialBinding.h>
 #include <Binding/Scene/SceneBinding.h>
 #include <Binding/View/ViewBinding.h>
 #include <EASTL/array.h>
-#include <Feature/SceneTextures/SceneTextures.h>
+#include <Geometry/MeshGeometry.h>
 #include <Log/ILogSystem.h>
 #include <Pass/ComputePass.h>
 #include <RayTracing/RayTracingScene.h>
@@ -92,7 +93,6 @@ namespace Spark::Render
         auto shader = assets->LoadAsset<Resource::ShaderAsset>(
             Resource::AssetId::Of<Resource::ShaderAsset>("engine://Shaders/Lighting/LightHistoryGradient.hlsl"));
 
-        namespace Signal = SceneTextures::DirectLighting;
         SPARK_COMPUTE_PASS(ctx, "LightHistoryGradientPass")
             .Queue(RHI::HardwareQueueClass::Graphics)
             .ComputeShader(shader)
@@ -120,6 +120,10 @@ namespace Spark::Render
                 pass.CreateImage(LightHistoryConfidence::Gradient, gradient);
 
                 const bool hasLights = pass.ImportShared<LightBufferTag>(RHI::AttachmentId("SceneLights"));
+                // Emissive mesh samples are rebuilt from the geometry pool and the material
+                // textures, so both are part of the probe.
+                const bool hasMesh = pass.ImportShared<MeshGeometryPoolTag>(RHI::AttachmentId("LightingMesh"));
+                pass.ImportSharedSet<MaterialTextureTag>(RHI::AttachmentId("MaterialTextures"));
                 const auto sceneResource = FindReadyResource<RayTracingSceneTag>(rhiContext);
                 const auto* scene = sceneResource == RHI::NullHandle ? nullptr
                     : rhiContext.TryGet<RayTracingScene>(sceneResource);
@@ -148,21 +152,22 @@ namespace Spark::Render
                         .View(currentScene->m_view).AccelerationStructure(currentScene->m_structure)
                         .Bind(RHI::InputName("g_CurrentScene"));
                 }
-                scope.ReadImage(Signal::LightSampleIdentityName()).Bind(RHI::InputName("g_SampleIdentity"));
-                scope.ReadImage(Signal::LightSampleDataName()).Bind(RHI::InputName("g_SampleData"));
-                scope.ReadPreviousImage(Signal::LightSampleIdentityName())
-                    .Bind(RHI::InputName("g_PreviousSampleIdentity"))
-                    .BindValid(RHI::InputName("previousSamplesValid"));
-                scope.ReadPreviousImage(Signal::LightSampleDataName())
-                    .Bind(RHI::InputName("g_PreviousSampleData"))
-                    .BindValid(RHI::InputName("previousSampleDataValid"));
-                // The reservoir records: probe selection compares the visible target score of
-                // the two frames, and only the weights plane carries it. The probe itself still
-                // comes from the signals above.
+                // The reservoir records carry the probe's sample and the visibility its source
+                // frame measured; the other frame is retested against that frame's scene.
+                scope.ReadImage(ReSTIRDIReservoirs::FinalSample).Bind(RHI::InputName("g_ReservoirSample"));
                 scope.ReadImage(ReSTIRDIReservoirs::FinalWeights).Bind(RHI::InputName("g_ReservoirWeights"));
-                scope.ReadPreviousImage(ReSTIRDIReservoirs::FinalWeights)
-                    .Bind(RHI::InputName("g_PreviousReservoirWeights"))
+                scope.ReadPreviousImage(ReSTIRDIReservoirs::FinalSample)
+                    .Bind(RHI::InputName("g_PreviousReservoirSample"))
                     .BindValid(RHI::InputName("previousReservoirValid"));
+                scope.ReadPreviousImage(ReSTIRDIReservoirs::FinalWeights)
+                    .Bind(RHI::InputName("g_PreviousReservoirWeights"));
+                if (hasMesh)
+                {
+                    scope.ReadBuffer(RHI::AttachmentId("LightingMesh"));
+                    scope.ReadSet(RHI::AttachmentId("MaterialTextures"));
+                }
+                scope.Sampler(RHI::InputName("g_MaterialSampler"), RHI::SamplerState::Create(
+                    RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Wrap));
                 scope.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
                     .Bind(RHI::InputName("g_Depth"));
                 scope.ReadPreviousImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
@@ -192,7 +197,7 @@ namespace Spark::Render
                 scope.WriteImage(LightHistoryConfidence::Gradient).Bind(RHI::InputName("g_Gradient"));
                 scope.Constant(RHI::InputName("viewIndex"), viewIndex);
                 scope.Constant(RHI::InputName("probeBlockSize"), block);
-                scope.Constant(RHI::InputName("lightingReady"), hasLights ? 1u : 0u);
+                scope.Constant(RHI::InputName("lightingReady"), (hasLights && hasMesh) ? 1u : 0u);
                 scope.Constant(RHI::InputName("previousSceneValid"), sceneReady ? 1u : 0u);
                 scope.Constant(RHI::InputName("depthRejectionBias"), kDepthRejectionBias);
                 scope.Dispatch(width, height);
