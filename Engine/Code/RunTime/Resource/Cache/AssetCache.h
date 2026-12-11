@@ -44,9 +44,12 @@ namespace Spark::Resource
     //! hit but a sub-asset is missing" must not be a reachable state.
     struct CacheUnit
     {
-        //! The asset EntryFor was asked about. The whole unit when `subs` is empty.
+        //! The cooked payload for the asset EntryFor was asked about.
         eastl::vector<uint8_t>         root;
         eastl::vector<CacheSubPayload> subs;
+
+        //! External assets keep their own cache entries. Only their full ids are stored here.
+        eastl::vector<AssetId>         dependencies;
     };
 
     //! Cache policy in one place -- what the key is made of, where an entry lands. Builders

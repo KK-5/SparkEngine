@@ -90,6 +90,7 @@ namespace Spark::Resource
 
         constexpr const char* kManifestIdentityKey = "identity";
         constexpr const char* kManifestSubAssetsKey = "subAssets";
+        constexpr const char* kManifestDependenciesKey = "dependencies";
     }
 
     AssetCache::AssetCache(const FileSystem& fileSystem)
@@ -247,6 +248,29 @@ namespace Spark::Resource
             }
         }
 
+        // Older image units predate this field and have no external dependencies.
+        const auto dependencies = manifest.find(kManifestDependenciesKey);
+        if (dependencies != manifest.end())
+        {
+            if (!dependencies->is_array())
+            {
+                LOG_WARN("[AssetCache] Unit {} has an invalid dependency list.", manifestPath.c_str());
+                return false;
+            }
+            unit.dependencies.reserve(dependencies->size());
+            for (const JsonValue& dependencyJson : *dependencies)
+            {
+                AssetId dependency = AssetIdFromJson(dependencyJson);
+                if (!dependency.IsValid() || dependency.IsSubAsset())
+                {
+                    LOG_WARN("[AssetCache] Unit {} names an invalid external dependency.",
+                        manifestPath.c_str());
+                    return false;
+                }
+                unit.dependencies.push_back(eastl::move(dependency));
+            }
+        }
+
         out = eastl::move(unit);
         return true;
     }
@@ -271,6 +295,17 @@ namespace Spark::Resource
             subIds.push_back(eastl::move(subJson));
         }
 
+        JsonValue dependencyIds = JsonValue::array();
+        for (const AssetId& dependency : unit.dependencies)
+        {
+            JsonValue dependencyJson;
+            if (dependency.IsSubAsset() || !AssetIdToJson(dependency, dependencyJson))
+            {
+                return false;
+            }
+            dependencyIds.push_back(eastl::move(dependencyJson));
+        }
+
         if (!m_fileSystem.WriteFile(entry.path, unit.root.data(), unit.root.size()))
         {
             return false;
@@ -288,6 +323,7 @@ namespace Spark::Resource
         JsonValue manifest = JsonValue::object();
         manifest[kManifestIdentityKey]  = std::string(entry.identity.c_str());
         manifest[kManifestSubAssetsKey] = eastl::move(subIds);
+        manifest[kManifestDependenciesKey] = eastl::move(dependencyIds);
 
         const std::string text = manifest.dump();
         return m_fileSystem.WriteFile(ManifestPath(entry),

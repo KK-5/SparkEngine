@@ -661,6 +661,45 @@ TEST_F(ModelCacheTestFixture, ASecondRunRestoresTheGlbUnitFromCache)
     EXPECT_EQ(CacheFileCount(), written);
 }
 
+TEST_F(ModelCacheTestFixture, ASecondRunLoadsExternalTexturesFromACachedGltf)
+{
+    const AssetId modelId = AssetId::Of<ModelAsset>("test://Asset/CubeTextured.gltf");
+    const size_t colorSlot = static_cast<size_t>(MaterialTexSlot::BaseColor);
+    AssetId imageId;
+    AssetId materialId;
+    {
+        const Ptr<Asset> model = m_assetManager->LoadAsset(modelId);
+        ASSERT_TRUE(model && model->IsReady());
+        const auto* data = model->GetData<ModelAssetData>();
+        ASSERT_EQ(data->GetImageAssetCount(), 1u);
+        ASSERT_EQ(data->GetMaterialAssetCount(), 1u);
+        imageId = data->GetImageAssetId(0);
+        materialId = data->GetMaterialAssetId(0);
+        const Ptr<Asset> image = m_assetManager->FindAsset(imageId);
+        ASSERT_TRUE(image && image->IsReady());
+    }
+
+    const AssetCache cache(*m_vfs);
+    const CacheEntry entry = cache.EntryFor(modelId);
+    CacheUnit cached;
+    ASSERT_TRUE(cache.ReadUnit(entry, cached));
+    const FileStamp before = m_vfs->GetFileStamp(entry.path);
+    ASSERT_TRUE(before.IsValid());
+
+    Restart();
+
+    EXPECT_FALSE(m_assetManager->FindAsset(imageId));
+    const Ptr<Asset> model = m_assetManager->LoadAsset(modelId);
+    ASSERT_TRUE(model && model->IsReady());
+    const Ptr<Asset> material = m_assetManager->FindAsset(materialId);
+    ASSERT_TRUE(material && material->IsReady());
+    const auto& params = material->GetData<MaterialAssetData>()->GetParams();
+    EXPECT_EQ(params.m_textures[colorSlot], imageId);
+    const Ptr<Asset> image = m_assetManager->FindAsset(imageId);
+    EXPECT_TRUE(image && image->IsReady());
+    EXPECT_EQ(m_vfs->GetFileStamp(entry.path).m_modifiedTime, before.m_modifiedTime);
+}
+
 // ===== The standard vertex format =====
 
 namespace

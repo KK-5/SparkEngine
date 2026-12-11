@@ -352,6 +352,10 @@ namespace Spark::Resource
                 {
                     Publish(sub);
                 }
+                for (const AssetId& dependency : cached.dependencies)
+                {
+                    LoadAsset(dependency);
+                }
                 asset.SetDataReady(eastl::move(restored));
                 AssetBus::Event(type, &AssetBus::Events::OnAssetReady, asset);
                 return;
@@ -412,6 +416,7 @@ namespace Spark::Resource
         CacheUnit cooked;
         AssetBuildBus::EventResult(cooked.root, type, &AssetBuildEvents::Serialize,
             *ctx.compiledData, identity);
+        cooked.dependencies = eastl::move(ctx.dependencies);
         cooked.subs.reserve(pending.size());
         for (PendingPublish& sub : pending)
         {
@@ -436,7 +441,7 @@ namespace Spark::Resource
 
         // Ordinary assets in their own files, loaded like any other. Before the root goes
         // Ready for the same reason its sub-assets are.
-        for (const AssetId& dependency : ctx.dependencies)
+        for (const AssetId& dependency : cooked.dependencies)
         {
             LoadAsset(dependency);
         }

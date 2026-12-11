@@ -10,7 +10,8 @@ namespace Spark::Resource
             return {2, ".ktx2"};
 
         case AssetType::Model:
-            return {3, ".smdl"};
+            // Rebuild older model units whose manifests omit external texture dependencies.
+            return {4, ".smdl"};
 
         // Waits on a dependency mechanism: its includes are inputs the key cannot describe.
         case AssetType::Shader:
