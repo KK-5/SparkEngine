@@ -184,7 +184,6 @@ void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
 {
     const bool targetPrevious = !probe.FromPrevious;
     const int2 sourcePixel = probe.FromPrevious ? probe.PreviousPixel : probe.Receiver.Pixel;
-    const int2 targetPixel = targetPrevious ? probe.PreviousPixel : probe.Receiver.Pixel;
 
     const float3 currentWorldPosition = SvPositionToWorld(
         view, float4(float2(probe.Receiver.Pixel) + 0.5, probe.Receiver.DeviceZ, 1.0));
@@ -221,8 +220,12 @@ void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
     {
         return;
     }
-    const ProbeSurface targetSurface = LoadProbeSurface(targetPrevious, targetPixel, targetWorldPosition,
-        targetPrevious ? mul(view.prevInvView, viewOrigin).xyz : mul(view.invView, viewOrigin).xyz);
+    // The other frame is this same validated surface one frame away, so it keeps the source
+    // frame's geometric normal and shadow offset and only moves the receiver position. Reading
+    // the other frame's raster pixel here would land on the background at silhouettes, whose
+    // leftover GBuffer a static scene would report as a full lighting change.
+    ProbeSurface targetSurface = sourceSurface;
+    targetSurface.WorldPosition = targetWorldPosition;
 
     // The material and the view direction belong to the frame that shaded the sample, so a
     // material change cannot read as a lighting change.
