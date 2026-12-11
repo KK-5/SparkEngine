@@ -27,12 +27,15 @@ namespace Spark::Render::SceneTextures
         constexpr RHI::Format kNormalRoughnessFormat = RHI::Format::R16G16B16A16_FLOAT;
         constexpr RHI::Format kViewZFormat = RHI::Format::R32_FLOAT;
         constexpr RHI::Format kMotionFormat = RHI::Format::R16G16_FLOAT;
+        //! Diffuse and specular luminance of the shaded sample, for the RTXDI gradient reference.
+        constexpr RHI::Format kRestirLuminanceFormat = RHI::Format::R16G16_FLOAT;
 
         const RHI::AttachmentId& DiffuseName();
         const RHI::AttachmentId& SpecularName();
         const RHI::AttachmentId& NormalRoughnessName();
         const RHI::AttachmentId& ViewZName();
         const RHI::AttachmentId& MotionName();
+        const RHI::AttachmentId& RestirLuminanceName();
     }
 
     //! The hierarchical Z-buffer, written by HZBPass: two mip chains over the scene depth, each

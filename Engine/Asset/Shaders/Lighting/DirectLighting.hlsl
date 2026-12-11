@@ -44,6 +44,7 @@ struct PSOutput
     float4 NormalRoughness : SV_Target2; // signed world normal, perceptual roughness
     float  ViewZ           : SV_Target3; // positive linear camera depth
     float2 Motion          : SV_Target4; // previous UV - current UV, without jitter
+    float2 RestirLuminance : SV_Target5; // sampled lighting luminance, for the RTXDI gradient
 };
 
 PSOutput PSMain(VSOutput input)
@@ -95,6 +96,10 @@ PSOutput PSMain(VSOutput input)
     shaded.packedVisibility = lighting.Visibility;
     shaded.hitT = lighting.HitDistance;
     StoreReSTIRDIReservoirVisibility(g_ReservoirWeights, pixel, shaded);
+
+    // The RTXDI gradient reference compares this against the same light sample re-shaded on the
+    // other frame's surface, so it is the sampled lighting luminance before the MRT demodulation.
+    output.RestirLuminance = float2(LuminanceRec709(lighting.Diffuse), LuminanceRec709(lighting.Specular));
 
     float3 diffuseFactor;
     float3 specularFactor;

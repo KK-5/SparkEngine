@@ -22,7 +22,7 @@ struct ScopeParameters
     uint showGradient;
     uint gradientBlockSize;
     uint showReGIR;
-    uint reGIRViewIndex;
+    uint mainViewIndex;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -35,6 +35,7 @@ Texture2D<float>  g_DiffConfidence : register(t2, space2);
 Texture2D<float>  g_SpecConfidence : register(t3, space2);
 // Filtered direct light gradient per probe block; declared only in the gradient view.
 Texture2D<float4> g_LightGradient : register(t4, space2);
+SamplerState      g_GradientSampler : register(s0, space2);
 
 struct VSOutput
 {
@@ -62,7 +63,7 @@ float3 OETF(float3 linearColor)
 
 float3 ShowReGIRCell(float2 viewUV)
 {
-    const ViewData mainView = GetView(g_Scope.reGIRViewIndex);
+    const ViewData mainView = GetView(g_Scope.mainViewIndex);
     const int2 extent = int2(mainView.viewSizeAndInvSize.xy);
     const int2 localPixel = clamp(int2(viewUV * float2(extent)), int2(0, 0), extent - 1);
     const int2 pixel = int2(mainView.viewRectMin.xy) + localPixel;
@@ -95,18 +96,19 @@ float3 ShowReGIRCell(float2 viewUV)
 float4 PSMain(VSOutput input) : SV_Target0
 {
     const ViewData view = GetView(g_Scope.viewIndex);
+    const float2 outputPosition = input.position.xy - view.viewRectMin.xy;
+    const float2 viewUV = outputPosition * view.viewSizeAndInvSize.zw;
 
     [branch]
     if (g_Scope.showReGIR != 0)
     {
-        const float2 viewUV = (input.position.xy - view.viewRectMin.xy) * view.viewSizeAndInvSize.zw;
         return float4(ShowReGIRCell(viewUV), 1.0);
     }
 
-    int3 px = int3(int2(input.position.xy - view.viewRectMin.xy + view.inputViewRectMin.xy), 0);
     [branch]
     if (g_Scope.showNormals != 0)
     {
+        const int3 px = int3(int2(outputPosition + view.inputViewRectMin.xy), 0);
         // The GBuffer already encodes world-space shading normals into [0, 1].
         // Reversed-Z clears to zero, where there is no surface normal to display.
         const float3 normalColor = g_SceneDepth.Load(px) > 0.0 ? g_GBufferNormal.Load(px).rgb : 0.0;
@@ -114,28 +116,35 @@ float4 PSMain(VSOutput input) : SV_Target0
     }
 
     [branch]
-    if (g_Scope.showConfidence != 0)
+    if (g_Scope.showConfidence != 0 || g_Scope.showGradient != 0)
     {
-        // Inverted so the steady state is black: red distrusts diffuse history, green specular.
-        // OETF keeps a small drop visible instead of reading as near-black.
-        const float2 distrusted = 1.0 - float2(g_DiffConfidence.Load(px), g_SpecConfidence.Load(px));
-        return float4(OETF(float3(saturate(distrusted), 0.0)), 1.0);
-    }
+        const ViewData mainView = GetView(g_Scope.mainViewIndex);
+        const int2 extent = int2(mainView.viewSizeAndInvSize.xy);
+        const int2 localPixel = clamp(int2(viewUV * float2(extent)), int2(0, 0), extent - 1);
 
-    [branch]
-    if (g_Scope.showGradient != 0)
-    {
-        // Relative gradient per lobe: red for specular, blue for diffuse.
+        [branch]
+        if (g_Scope.showConfidence != 0)
+        {
+            // Inverted so the steady state is black: red distrusts diffuse history, green specular.
+            const int3 px = int3(int2(mainView.viewRectMin.xy) + localPixel, 0);
+            const float2 distrusted = 1.0 - float2(g_DiffConfidence.Load(px), g_SpecConfidence.Load(px));
+            return float4(OETF(float3(saturate(distrusted), 0.0)), 1.0);
+        }
+
+        // Use the same bilinear gradient sample as confidence. Red is diffuse, green specular.
         const uint blockSize = max(g_Scope.gradientBlockSize, 1u);
         uint gradientWidth;
         uint gradientHeight;
         g_LightGradient.GetDimensions(gradientWidth, gradientHeight);
-        const int2 localPixel = int2(input.position.xy - view.viewRectMin.xy);
-        const int2 probe = clamp(localPixel / int(blockSize), int2(0, 0),
-            int2(gradientWidth, gradientHeight) - 1);
-        const float4 gradient = max(g_LightGradient.Load(int3(probe, 0)), 0.0);
+        if (gradientWidth == 0 || gradientHeight == 0)
+        {
+            return float4(0.0, 0.0, 0.0, 1.0);
+        }
+        const float2 gradientUV = ((float2(localPixel) + 0.5) / float(blockSize))
+            / float2(gradientWidth, gradientHeight);
+        const float4 gradient = max(g_LightGradient.SampleLevel(g_GradientSampler, gradientUV, 0), 0.0);
         const float2 relative = gradient.xy / max(gradient.zw, 1e-6);
-        return float4(OETF(saturate(float3(relative.y, 0.0, relative.x))), 1.0);
+        return float4(OETF(float3(saturate(relative), 0.0)), 1.0);
     }
 
     // The pass is skipped in every other mode, so this is only reachable through a stale

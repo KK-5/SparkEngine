@@ -14,6 +14,7 @@
 #include <View/ViewportRenderSettings.h>
 
 #include <Feature/Lighting/LightHistoryGradientPass.h>
+#include <Feature/Lighting/RTXDIGradientPass.h>
 #include <Feature/NRD/NRDInputPass.h>
 #include <Feature/NRD/NRDViewOutput.h>
 #include <Feature/PostProcess/FullScreenPass.h>
@@ -76,11 +77,20 @@ namespace Spark::Render
                     return;
                 }
 
+                const bool showNormals = mode == ViewportRenderMode::Normals;
+                const bool showConfidence = mode == ViewportRenderMode::Confidence;
+                const bool showGradient = mode == ViewportRenderMode::Gradient;
                 const bool showReGIR = mode == ViewportRenderMode::ReGIRCells;
-                const RHI::AttachmentId reGIRParameters("ReGIRParameters");
-                const auto* reGIRView = showReGIR
+                const bool readsMainView = showConfidence || showGradient || showReGIR;
+                const auto* mainView = readsMainView
                     ? FindFirstViewComponent<MainViewTag, ViewIndex>(rhiContext) : nullptr;
-                if (showReGIR && (!reGIRView || !p.ImportShared<ReGIRParameterBufferTag>(reGIRParameters)))
+                if (readsMainView && !mainView)
+                {
+                    return;
+                }
+
+                const RHI::AttachmentId reGIRParameters("ReGIRParameters");
+                if (showReGIR && !p.ImportShared<ReGIRParameterBufferTag>(reGIRParameters))
                 {
                     return;
                 }
@@ -98,10 +108,7 @@ namespace Spark::Render
                 load.m_loadAction  = RHI::AttachmentLoadAction::Load;
                 load.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                const bool showNormals    = mode == ViewportRenderMode::Normals;
-                const bool showConfidence = mode == ViewportRenderMode::Confidence;
-                const bool showGradient   = mode == ViewportRenderMode::Gradient;
-
+                constexpr bool useReference = RTXDIGradientReference::kUseReferenceConfidence;
                 auto s = p.Scope();
                 s.ReadBuffer(RHI::AttachmentId("Views"));
                 // Explicitly after the tonemap's write: the two are not interchangeable.
@@ -114,9 +121,10 @@ namespace Spark::Render
                 s.Constant(RHI::InputName("showNormals"), showNormals ? 1u : 0u);
                 s.Constant(RHI::InputName("showConfidence"), showConfidence ? 1u : 0u);
                 s.Constant(RHI::InputName("showGradient"), showGradient ? 1u : 0u);
-                s.Constant(RHI::InputName("gradientBlockSize"), LightHistoryConfidence::kProbeBlockSize);
+                s.Constant(RHI::InputName("gradientBlockSize"),
+                    useReference ? RTXDIGradientReference::kGradFactor : LightHistoryConfidence::kProbeBlockSize);
                 s.Constant(RHI::InputName("showReGIR"), showReGIR ? 1u : 0u);
-                s.Constant(RHI::InputName("reGIRViewIndex"), reGIRView ? reGIRView->m_index : 0u);
+                s.Constant(RHI::InputName("mainViewIndex"), mainView ? mainView->m_index : 0u);
                 // Only the signal being presented: the shader reads no input this Scope leaves
                 // unbound, and the others' resources need not exist this frame.
                 if (showReGIR)
@@ -136,9 +144,13 @@ namespace Spark::Render
                     s.ReadImage(NRDInputs::HistoryConfidenceDiffuse).Bind(RHI::InputName("g_DiffConfidence"));
                     s.ReadImage(NRDInputs::HistoryConfidenceSpecular).Bind(RHI::InputName("g_SpecConfidence"));
                 }
-                else
+                else if (showGradient)
                 {
-                    s.ReadImage(LightHistoryConfidence::Gradient).Bind(RHI::InputName("g_LightGradient"));
+                    const auto& gradient = useReference
+                        ? RTXDIGradientReference::FilteredGradient() : LightHistoryConfidence::Gradient;
+                    s.ReadImage(gradient).Bind(RHI::InputName("g_LightGradient"));
+                    s.Sampler(RHI::InputName("g_GradientSampler"), RHI::SamplerState::Create(
+                        RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
                 }
                 s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle, once per view rect
                 s.Close();

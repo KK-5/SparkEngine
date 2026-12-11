@@ -8,6 +8,9 @@ struct ScopeParameters
     uint viewIndex;
     uint probeBlockSize;
     uint previousConfidenceValid;
+    uint useReferenceConfidence;
+    float referenceDiffuseResetThreshold;
+    float referenceDarknessBias;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -20,6 +23,9 @@ Texture2D<float> g_RawViewZ : register(t4, space2);
 Texture2D<float4> g_LightGradient : register(t5, space2);
 Texture2D<float> g_PreviousDiffConfidence : register(t6, space2);
 Texture2D<float> g_PreviousSpecConfidence : register(t7, space2);
+// The RTXDI reference chain's own confidence, forwarded when it is the active source.
+Texture2D<float> g_ReferenceDiffConfidence : register(t8, space2);
+Texture2D<float> g_ReferenceSpecConfidence : register(t9, space2);
 SamplerState g_LinearSampler : register(s0, space2);
 
 RWTexture2D<float4> g_Diffuse : register(u0, space2);
@@ -45,12 +51,25 @@ static const float kConfidenceLevels = 255.0; // R8_UNORM feedback
 // which covers a probe that is dark in both lobes but not a weak lobe of a bright one.
 static const float kDarknessShare = 0.25;
 
-float2 FilterLightConfidence(uint2 pixel)
+float2 ResolveLightConfidence(uint2 pixel)
 {
+    const bool useReference = g_Scope.useReferenceConfidence != 0;
+    float2 confidence = 1.0;
+    [branch]
+    if (useReference)
+    {
+        confidence = float2(g_ReferenceDiffConfidence.Load(int3(pixel, 0)),
+            g_ReferenceSpecConfidence.Load(int3(pixel, 0)));
+        if (g_Scope.referenceDiffuseResetThreshold <= 0.0)
+        {
+            return confidence;
+        }
+    }
+
     // Direct lighting marks sky and unsupported shading models as outside the denoising range.
     if (g_Scope.probeBlockSize == 0u || g_RawViewZ.Load(int3(pixel, 0)) >= 1e30)
     {
-        return 1.0;
+        return confidence;
     }
 
     const ViewData view = GetView(g_Scope.viewIndex);
@@ -59,7 +78,7 @@ float2 FilterLightConfidence(uint2 pixel)
     const int2 localPixel = int2(pixel) - viewMin;
     if (any(localPixel < 0) || any(int2(pixel) >= viewEnd))
     {
-        return 1.0;
+        return confidence;
     }
 
     // Upsample the A-trous filtered gradient bilinearly, as the reference does at 1/N scale.
@@ -68,17 +87,25 @@ float2 FilterLightConfidence(uint2 pixel)
     g_LightGradient.GetDimensions(gradientWidth, gradientHeight);
     if (gradientWidth == 0u || gradientHeight == 0u)
     {
-        return 1.0;
+        return confidence;
     }
     const float2 gradientUV = ((float2(localPixel) + 0.5) / float(g_Scope.probeBlockSize))
         / float2(gradientWidth, gradientHeight);
-    float4 gradient = max(g_LightGradient.SampleLevel(g_LinearSampler, gradientUV, 0), 0.0);
+    const float4 gradient = max(g_LightGradient.SampleLevel(g_LinearSampler, gradientUV, 0), 0.0);
+
+    if (useReference)
+    {
+        // Override the final RELAX input without feeding the reset into RTXDI's confidence history.
+        const float relativeDiffuse = gradient.x / (gradient.z + g_Scope.referenceDarknessBias);
+        confidence.x = relativeDiffuse >= g_Scope.referenceDiffuseResetThreshold ? 0.0 : confidence.x;
+        return confidence;
+    }
 
     // RTXDI's darkness bias keeps noise on a dark surface from discarding its history; the
     // share floor does the same for a weak lobe.
     const float total = max(gradient.z + gradient.w, 1e-6);
     const float2 reference = max(gradient.zw, kDarknessShare * total) + kDarknessBias;
-    float2 confidence = saturate(1.0 - gradient.xy / reference);
+    confidence = saturate(1.0 - gradient.xy / reference);
     confidence = saturate(pow(confidence, kConfidenceSensitivity));
 
     // A short history on the confidence itself: a light that turns off produces a gradient for
@@ -124,7 +151,7 @@ void CSMain(uint3 dispatchThread : SV_DispatchThreadID)
         return;
     }
 
-    const float2 confidence = FilterLightConfidence(pixel);
+    const float2 confidence = ResolveLightConfidence(pixel);
     g_DiffConfidence[pixel] = confidence.x;
     g_SpecConfidence[pixel] = confidence.y;
 

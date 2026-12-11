@@ -42,6 +42,12 @@ namespace Spark::Render::SceneTextures
             static const RHI::AttachmentId name("LightingMotion");
             return name;
         }
+
+        const RHI::AttachmentId& RestirLuminanceName()
+        {
+            static const RHI::AttachmentId name("DirectLightingRestirLuminance");
+            return name;
+        }
     }
 
     namespace HZB

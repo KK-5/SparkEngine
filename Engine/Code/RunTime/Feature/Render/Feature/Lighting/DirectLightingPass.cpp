@@ -55,12 +55,13 @@ namespace Spark::Render
     {
         namespace Signal = SceneTextures::DirectLighting;
         auto config = MakeConfig("engine://Shaders/Lighting/DirectLighting.hlsl");
-        config.m_renderTargetLayout.m_colorAttachmentCount = 5;
+        config.m_renderTargetLayout.m_colorAttachmentCount = 6;
         config.m_renderTargetLayout.m_colorFormats[0] = Signal::kRadianceFormat;
         config.m_renderTargetLayout.m_colorFormats[1] = Signal::kRadianceFormat;
         config.m_renderTargetLayout.m_colorFormats[2] = Signal::kNormalRoughnessFormat;
         config.m_renderTargetLayout.m_colorFormats[3] = Signal::kViewZFormat;
         config.m_renderTargetLayout.m_colorFormats[4] = Signal::kMotionFormat;
+        config.m_renderTargetLayout.m_colorFormats[5] = Signal::kRestirLuminanceFormat;
 
         SPARK_RENDER_PASS(ctx, "DirectLightingPass")
             .Queue(RHI::HardwareQueueClass::Graphics)
@@ -100,6 +101,7 @@ namespace Spark::Render
                 target(Signal::ViewZName(), Signal::kViewZFormat,
                     RHI::ClearValue::CreateVector4Float(1e30f, 0.f, 0.f, 0.f));
                 target(Signal::MotionName(), Signal::kMotionFormat, zero);
+                target(Signal::RestirLuminanceName(), Signal::kRestirLuminanceFormat, zero);
 
                 scope.ReadBuffer(RHI::AttachmentId("Views"));
                 for (const auto& texture : GBufferTextures)

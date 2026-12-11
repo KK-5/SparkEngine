@@ -1,4 +1,5 @@
 #include "NRDInputPass.h"
+#include <Feature/Lighting/RTXDIGradientPass.h>
 
 #include <Binding/View/ViewBinding.h>
 #include <EASTL/array.h>
@@ -48,6 +49,7 @@ namespace Spark::Render
         RHI::Format normalRoughnessFormat)
     {
         namespace Signal = SceneTextures::DirectLighting;
+        namespace Reference = RTXDIGradientReference;
         SPARK_COMPUTE_PASS(ctx, "NRDInputPass")
             .Queue(RHI::HardwareQueueClass::Graphics)
             .ComputeShader(shader)
@@ -81,8 +83,11 @@ namespace Spark::Render
                 if (TryGetMainViewIndex(rhiContext, viewIndex))
                 {
                     scope.ReadBuffer(RHI::AttachmentId("Views"));
-                    scope.ReadImage(LightHistoryConfidence::Gradient).Bind(RHI::InputName("g_LightGradient"));
-                    probeBlockSize = LightHistoryConfidence::kProbeBlockSize;
+                    const auto& gradient = Reference::kUseReferenceConfidence
+                        ? Reference::FilteredGradient() : LightHistoryConfidence::Gradient;
+                    scope.ReadImage(gradient).Bind(RHI::InputName("g_LightGradient"));
+                    probeBlockSize = Reference::kUseReferenceConfidence
+                        ? Reference::kGradFactor : LightHistoryConfidence::kProbeBlockSize;
                 }
                 // The previous frame's confidence, reprojected by the motion vector.
                 scope.ReadPreviousImage(NRDInputs::HistoryConfidenceDiffuse)
@@ -96,11 +101,17 @@ namespace Spark::Render
                 scope.WriteImage(NRDInputs::Specular).Bind(RHI::InputName("g_Specular"));
                 scope.WriteImage(NRDInputs::NormalRoughness).Bind(RHI::InputName("g_NormalRoughness"));
                 scope.WriteImage(NRDInputs::Motion).Bind(RHI::InputName("g_Motion"));
+                scope.ReadImage(Reference::DiffuseConfidence).Bind(RHI::InputName("g_ReferenceDiffConfidence"));
+                scope.ReadImage(Reference::SpecularConfidence).Bind(RHI::InputName("g_ReferenceSpecConfidence"));
                 scope.WriteImage(NRDInputs::HistoryConfidenceDiffuse).Bind(RHI::InputName("g_DiffConfidence"));
                 scope.WriteImage(NRDInputs::HistoryConfidenceSpecular).Bind(RHI::InputName("g_SpecConfidence"));
                 scope.Constant(RHI::InputName("inputSize"), eastl::array<uint32_t, 2>{ width, height });
                 scope.Constant(RHI::InputName("viewIndex"), viewIndex);
                 scope.Constant(RHI::InputName("probeBlockSize"), probeBlockSize);
+                scope.Constant(RHI::InputName("useReferenceConfidence"),
+                    Reference::kUseReferenceConfidence ? 1u : 0u);
+                scope.Constant(RHI::InputName("referenceDiffuseResetThreshold"), Reference::kDiffuseConfidenceResetThreshold);
+                scope.Constant(RHI::InputName("referenceDarknessBias"), Reference::kDarknessBias);
                 scope.Dispatch(width, height);
                 scope.Close();
             })

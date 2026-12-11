@@ -380,3 +380,26 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 这个方案用记录里的可见性替代样本亮度缓存，不引入额外的直接光颜色历史。蓄水池图像由渲染图持有：初始采样 pass 创建，消费者读，梯度 pass 用 `ReadPreviousImage` 取上一帧；首帧、改分辨率和生产者缺席三种情况都由图的 `BindValid` 和描述符比较自动失效，不需要额外的轮换状态。`SampleIdentity` 和 `SampleData` 已随这次迁移删除，着色 pass 只剩 5 个输出。 [当前历史读取](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp)
 
 每块只重算获选探针，每个探针一条阴影射线。2×2 和 3×3 分块的探针数分别约为像素数的 1/4 和 1/9，即每像素约 0.25 条和 0.11 条探针阴影射线；无效探针和不需要求值的样本可提前跳过，发光网格的额外原始方向检查另计。
+
+##### 参考实现：RTXDI 的梯度链
+
+为了给上面的选点和口径一个可对照的基准，另有一条**完全独立**的 RTXDI 实现，不共享任何代码、不加分支、不改动蓄水池链：
+
+1. `DirectLightingPass` 多写一个 `R16G16_FLOAT` 输出（`RestirLuminance`），内容与 RTXDI 的 `u_RestirLuminance` 同义：着色样本的漫反射/镜面亮度，在 MRT 解调之前取。
+2. `RTXDIGradientPass`：每 5×5 像素一个探针（`RTXDI_GRAD_FACTOR`），比较当前帧与上一帧的**缓存亮度**选出较亮者作为参照帧，再沿用它的材质在另一帧的位置和场景里重新着色同一条样本；灯索引跨帧映射失败（灯出现/消失）按全亮度梯度处理；最后做 `f16tof32(f32tof16(...))` 往返。
+3. `RTXDIGradientFilterPass`：4 遍 3×3 三角核 A-trous，步长 `1 << passIndex`，两张图 ping-pong。
+4. `RTXDIConfidencePass`：照 `ConfidencePass.hlsl`——`zw += darknessBias`、`saturate(1 − G/R)`、`^sensitivity`，再把置信度在 `power = 0.25` 的非线性空间里按 `blendFactor` 与上一帧混合。
+5. `NRDInput` 通过 `useReferenceConfidence` 常量二选一：为真时转发参考链的结果（`Confidence` 调试视图显示的就是它），否则仍用蓄水池链自己算的那份。
+
+与 RTXDI 的差异只有下面这些，都是引擎侧替代，不影响算法：
+
+| 项目 | RTXDI | 这里 |
+| --- | --- | --- |
+| 上一帧像素 | temporal resampling pass 写的 `TemporalSamplePositions` | 重投影（`paired.PreviousRasterViewUV`），因为还没有时域复用 |
+| 亮度权重 | `CalcLuminance`（系数未能从源码确认） | `LuminanceRec709` |
+| 梯度存储 | `min(gradient * GRAD_STORAGE_SCALE, GRAD_MAX_VALUE)` | 不缩放不钳制（目标图是 FP32） |
+| 亮度缓存 | 可见性复用的像素（`age > 0`）写 0 | 不清零，因为没有可见性复用 |
+| 滤波遍数 | 样本里的遍数未确认 | 4 |
+| 着色 | `ShadeSurfaceWithLightSample` + 多态灯 | 本引擎的 `ReconstructLightSample` + `EvaluateRayTracingBRDF` |
+
+`Gradient` 和 `Confidence` 视图都跟随 [RTXDIGradientPass.h](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/RTXDIGradientPass.h) 里的 `RTXDIGradientReference::kUseReferenceConfidence`。`Gradient` 显示所选链滤波后、转换置信度前的相对亮度变化，`Confidence` 显示 `1 − RELAX 输入的置信度`。两张图都用红色表示漫反射、绿色表示镜面。
