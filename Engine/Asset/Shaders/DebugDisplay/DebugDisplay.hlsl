@@ -1,6 +1,6 @@
 // DebugDisplay.hlsl — the viewport's debug signals, presented over the tonemapped image.
 // A full-screen triangle showing GBuffer normals, denoiser history confidence,
-// the direct light gradient, or ReGIR cells. DebugDisplayPass draws it after
+// the direct light gradient, ReGIR cells, or DI reservoirs. DebugDisplayPass draws it after
 // TonemapPass and overwrites the tonemapped image inside the view rect.
 //
 // Nothing here is tonemapped: these are measurements of the frame, not an image of it. The
@@ -12,6 +12,7 @@
 
 #include <Shaders/ViewBindings.hlsli>   // space1: the view rect
 #include <Shaders/Lib/Sample/ReGIROnion.hlsli>
+#include <Shaders/Lib/Sample/ReSTIRDIReservoir.hlsli>
 #include <Shaders/Lib/Sample/SobolBurley.hlsli>
 
 struct ScopeParameters
@@ -23,6 +24,8 @@ struct ScopeParameters
     uint gradientBlockSize;
     uint showReGIR;
     uint mainViewIndex;
+    uint showReservoirWeight;
+    uint showTemporalWinner;
 };
 
 #include <Shaders/ScopeBindings.hlsli>
@@ -35,6 +38,8 @@ Texture2D<float>  g_DiffConfidence : register(t2, space2);
 Texture2D<float>  g_SpecConfidence : register(t3, space2);
 // Filtered direct light gradient per probe block; declared only in the gradient view.
 Texture2D<float4> g_LightGradient : register(t4, space2);
+Texture2D<uint4>  g_ReservoirWeights : register(t5, space2);
+Texture2D<uint>   g_TemporalWinner : register(t6, space2);
 SamplerState      g_GradientSampler : register(s0, space2);
 
 struct VSOutput
@@ -93,6 +98,22 @@ float3 ShowReGIRCell(float2 viewUV)
     return color * lerp(1.0, 0.45, distanceToCenter);
 }
 
+float3 ShowReservoirWeight(float weight)
+{
+    // Display-space stops at W = 0.1, 1, 10, 100, 1000, 10000.
+    static const float3 colors[] = {
+        float3(0, 0, 1), float3(0, 1, 1), float3(0, 1, 0),
+        float3(1, 1, 0), float3(1, 0, 0), float3(1, 1, 1)
+    };
+    if (weight <= 0.0)
+    {
+        return 0.0;
+    }
+    const float t = clamp(log10(weight) + 1.0, 0.0, 5.0);
+    const uint index = min(uint(t), 4u);
+    return lerp(colors[index], colors[index + 1u], t - float(index));
+}
+
 float4 PSMain(VSOutput input) : SV_Target0
 {
     const ViewData view = GetView(g_Scope.viewIndex);
@@ -116,17 +137,33 @@ float4 PSMain(VSOutput input) : SV_Target0
     }
 
     [branch]
-    if (g_Scope.showConfidence != 0 || g_Scope.showGradient != 0)
+    if (g_Scope.showConfidence != 0 || g_Scope.showGradient != 0
+        || g_Scope.showReservoirWeight != 0 || g_Scope.showTemporalWinner != 0)
     {
         const ViewData mainView = GetView(g_Scope.mainViewIndex);
         const int2 extent = int2(mainView.viewSizeAndInvSize.xy);
         const int2 localPixel = clamp(int2(viewUV * float2(extent)), int2(0, 0), extent - 1);
+        const int2 pixel = int2(mainView.viewRectMin.xy) + localPixel;
+
+        [branch]
+        if (g_Scope.showReservoirWeight != 0)
+        {
+            const float weight = LoadReSTIRDIReservoirWeights(g_ReservoirWeights, pixel).weight;
+            return float4(ShowReservoirWeight(weight), 1.0);
+        }
+
+        [branch]
+        if (g_Scope.showTemporalWinner != 0)
+        {
+            const uint winner = g_TemporalWinner.Load(int3(pixel, 0));
+            return float4(0.0, winner == 1u ? 1.0 : 0.0, winner == 2u ? 1.0 : 0.0, 1.0);
+        }
 
         [branch]
         if (g_Scope.showConfidence != 0)
         {
             // Inverted so the steady state is black: red distrusts diffuse history, green specular.
-            const int3 px = int3(int2(mainView.viewRectMin.xy) + localPixel, 0);
+            const int3 px = int3(pixel, 0);
             const float2 distrusted = 1.0 - float2(g_DiffConfidence.Load(px), g_SpecConfidence.Load(px));
             return float4(OETF(float3(saturate(distrusted), 0.0)), 1.0);
         }

@@ -56,13 +56,6 @@ SamplerState                 g_MaterialSampler            : register(s0, space2)
 // xy: difference between the reference and the re-shaded luminance, zw: the brighter one.
 RWTexture2D<float4> g_Gradient : register(u0, space2);
 
-float3 PreviousViewUVToWorld(ViewData view, float2 previousViewUV, float deviceZ)
-{
-    const float2 ndc = previousViewUV * float2(2.0, -2.0) + float2(-1.0, 1.0);
-    const float4 position = mul(view.prevInvViewProj, float4(ndc, deviceZ, 1.0));
-    return position.xyz / position.w;
-}
-
 float3 PreviousWorldFromViewZ(ViewData view, float2 previousViewUV, float previousViewZ)
 {
     const float4 params = view.prevInvDeviceZToViewZ;
@@ -70,14 +63,6 @@ float3 PreviousWorldFromViewZ(ViewData view, float2 previousViewUV, float previo
         ? params.x + params.y / previousViewZ
         : params.x * previousViewZ + params.y;
     return PreviousViewUVToWorld(view, previousViewUV, deviceZ);
-}
-
-// The previous frame's surface position at a previous-frame pixel.
-float3 PreviousSurfaceWorldPosition(ViewData view, int2 previousPixel, float previousDeviceZ)
-{
-    const float2 previousRasterUV = TemporalBufferPixelToViewUV(view, float2(previousPixel) + 0.5);
-    const float2 previousViewUV = previousRasterUV - TemporalNDCToUVDelta(view.temporalAAJitter.zw);
-    return PreviousViewUVToWorld(view, previousViewUV, previousDeviceZ);
 }
 
 GBufferData LoadSurface(bool previousFrame, int2 pixel)
@@ -163,32 +148,6 @@ bool FindProbeCoordinates(ViewData view, int2 minPx, int2 maxPx, int2 pixel, out
     return true;
 }
 
-bool IsSampleVisibleInOtherScene(RaytracingAccelerationStructure scene, DirectLightingSurface surface,
-    LightSample light, RayTracingLightingSettings settings, bool foundByBrdf)
-{
-    RayDesc shadowRay;
-    if (!foundByBrdf && MakeSampledLightShadowRay(surface.Geometry, light, settings, surface.ShadowOriginOffset, shadowRay))
-    {
-        if (!TraceOpaqueVisibility(scene, shadowRay, settings.InstanceMask))
-        {
-            return false;
-        }
-    }
-
-    // BRDF proposals found the emitter on this ray in the reference frame. In the other frame
-    // it needs a fresh test. Light proposals for mesh emitters use the same admissibility test.
-    if (SupportSampleDirectLightWithBrdf(light, settings))
-    {
-        RayDesc receiverRay = MakeDirectLightingReceiverRay(surface.Geometry, light.Direction, settings);
-        receiverRay.TMax = light.Distance - settings.RayBias;
-        if (receiverRay.TMax > receiverRay.TMin)
-        {
-            return TraceOpaqueVisibility(scene, receiverRay, settings.InstanceMask);
-        }
-    }
-    return true;
-}
-
 // The other frame's version of the selected sample, shaded on the other frame's position and
 // tested against the other frame's scene. RTXDI's ShadeSurfaceWithLightSample with
 // prevFrameTLAS = !usePrevSample and enableVisibilityReuse = false.
@@ -233,11 +192,11 @@ float2 ShadeSampleInOtherFrame(ViewData view, bool referencePrevious, int2 refer
     bool visible;
     if (referencePrevious)
     {
-        visible = IsSampleVisibleInOtherScene(g_CurrentScene, surface, light, settings, foundByBrdf);
+        visible = TestDirectLightVisibility(g_CurrentScene, surface, light, settings, foundByBrdf);
     }
     else
     {
-        visible = IsSampleVisibleInOtherScene(g_PreviousScene, surface, light, settings, foundByBrdf);
+        visible = TestDirectLightVisibility(g_PreviousScene, surface, light, settings, foundByBrdf);
     }
     if (!visible)
     {
@@ -245,7 +204,7 @@ float2 ShadeSampleInOtherFrame(ViewData view, bool referencePrevious, int2 refer
     }
 
     const BRDFResult brdf = EvaluateRayTracingBRDF(surface.Material, surface.ViewDirection, light.Direction);
-    const float weight = GetReSTIRDIReservoirSolidAngleWeight(reservoir);
+    const float weight = GetReSTIRDIReservoirSolidAngleWeight(reservoir, light.Pdf);
     const float3 diffuse = brdf.Diffuse * light.Radiance * weight;
     const float3 specular = brdf.Specular * light.Radiance * weight;
     return float2(LuminanceRec709(diffuse), LuminanceRec709(specular));

@@ -403,6 +403,9 @@ namespace Editor
             {Icons::Icon::ViewOcclusion,  "Confidence",     ViewportRenderMode::Confidence},
             {Icons::Icon::ViewComplexity, "Gradient",       ViewportRenderMode::Gradient},
             {Icons::Icon::ShowGrid,       "ReGIR Cells",    ViewportRenderMode::ReGIRCells},
+            {Icons::Icon::ViewComplexity, "Initial Reservoir Weight",  ViewportRenderMode::InitialReservoirWeight},
+            {Icons::Icon::ViewComplexity, "Temporal Reservoir Weight", ViewportRenderMode::TemporalReservoirWeight},
+            {Icons::Icon::ViewOcclusion,  "Temporal Winner",           ViewportRenderMode::TemporalWinner},
             {Icons::Icon::ViewOcclusion,  "Occlusion",      std::nullopt},
             {Icons::Icon::ViewComplexity, "Complexity",     std::nullopt},
         };
@@ -540,7 +543,7 @@ namespace Editor
             {
                 ImGui::OpenPopup("##ViewList");
             }
-            if (BeginList("##ViewList", anchor, Theme::Px(160.f)))
+            if (BeginList("##ViewList", anchor, labelWidth + Theme::Px(80.f)))
             {
                 ListHeader("View Mode");
                 for (const auto& option : kViewModeOptions)

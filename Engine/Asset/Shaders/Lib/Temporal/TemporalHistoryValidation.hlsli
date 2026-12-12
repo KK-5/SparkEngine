@@ -338,14 +338,15 @@ TemporalSurfaceMatch FindTemporalSurface(ViewData view, TemporalSurface center, 
 
     int2 minPx, maxPx;
     TemporalViewPixelBounds(view, minPx, maxPx);
-    const float2 rasterUV = TemporalBufferPixelToViewUV(view, float2(center.Pixel) + 0.5);
-    const float2 previousUV = ReprojectTemporalDepthUV(view, rasterUV, center.Velocity.xy);
-    float2 previousPosition = previousUV * view.viewSizeAndInvSize.xy - 0.5;
+    // Same motion and jitter as ReprojectTemporalDepthUV. Round the displacement alone
+    // so a half-pixel shift cannot collapse adjacent pixels before permutation.
+    const float2 deltaNDC = view.temporalAAJitter.zw - view.temporalAAJitter.xy - center.Velocity.xy;
+    float2 pixelOffset = TemporalNDCToUVDelta(deltaNDC) * view.viewSizeAndInvSize.xy;
     if (!settings.EnablePermutation)
     {
-        previousPosition += TemporalSearchRandom(pixelSeed, 0u) - 0.5;
+        pixelOffset += TemporalSearchRandom(pixelSeed, 0u) - 0.5;
     }
-    const int2 basePixel = int2(round(previousPosition));
+    const int2 basePixel = (center.Pixel - minPx) + int2(round(pixelOffset));
     const uint regularAttempts = 9u;
     const uint attempts = regularAttempts + (settings.EnableFallback ? 1u : 0u);
     [loop]

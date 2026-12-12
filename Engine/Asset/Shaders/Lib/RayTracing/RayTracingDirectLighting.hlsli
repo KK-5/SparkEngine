@@ -5,7 +5,7 @@
 #include <Shaders/Lib/Sample/ReSTIRDISampling.hlsli>
 
 DirectLightingSample ShadeDirectLightSample(DirectLightingSurface surface, WeightedDirectLightSample selected,
-    RayTracingLightingSettings settings)
+    RayTracingLightingSettings settings, bool knownVisible)
 {
     DirectLightingSample result = (DirectLightingSample)0;
     if (!(selected.Weight > 0.0))
@@ -15,11 +15,9 @@ DirectLightingSample ShadeDirectLightSample(DirectLightingSurface surface, Weigh
     const LightSample light = selected.Light;
     RayTracingHit occluder;
     RayDesc shadowRay;
-    // A sample the BRDF proposal found is visible by construction: its closest hit on the
-    // receiver ray was this emitter, so nothing lies between them. It needs neither the
-    // shadow ray nor the admissibility retest below, and its distance to the light is what a
-    // shadow ray would have measured.
-    if (!selected.FoundByBrdf)
+    // Temporal replacement invalidates initial visibility. Trace the closest blocker
+    // only for an untested winner so RELAX gets the current receiver's hit distance.
+    if (!knownVisible)
     {
         if (MakeSampledLightShadowRay(surface.Geometry, light, settings, surface.ShadowOriginOffset, shadowRay))
         {

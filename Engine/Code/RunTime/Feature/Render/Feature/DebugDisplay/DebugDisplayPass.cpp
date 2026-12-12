@@ -14,6 +14,7 @@
 #include <View/ViewportRenderSettings.h>
 
 #include <Feature/Lighting/LightHistoryGradientPass.h>
+#include <Feature/Lighting/ReSTIRDIReservoir.h>
 #include <Feature/Lighting/RTXDIGradientPass.h>
 #include <Feature/NRD/NRDInputPass.h>
 #include <Feature/NRD/NRDViewOutput.h>
@@ -81,7 +82,10 @@ namespace Spark::Render
                 const bool showConfidence = mode == ViewportRenderMode::Confidence;
                 const bool showGradient = mode == ViewportRenderMode::Gradient;
                 const bool showReGIR = mode == ViewportRenderMode::ReGIRCells;
-                const bool readsMainView = showConfidence || showGradient || showReGIR;
+                const bool showInitialWeight = mode == ViewportRenderMode::InitialReservoirWeight;
+                const bool showWeight = showInitialWeight || mode == ViewportRenderMode::TemporalReservoirWeight;
+                const bool showWinner = mode == ViewportRenderMode::TemporalWinner;
+                const bool readsMainView = showConfidence || showGradient || showReGIR || showWeight || showWinner;
                 const auto* mainView = readsMainView
                     ? FindFirstViewComponent<MainViewTag, ViewIndex>(rhiContext) : nullptr;
                 if (readsMainView && !mainView)
@@ -124,10 +128,22 @@ namespace Spark::Render
                 s.Constant(RHI::InputName("gradientBlockSize"),
                     useReference ? RTXDIGradientReference::kGradFactor : LightHistoryConfidence::kProbeBlockSize);
                 s.Constant(RHI::InputName("showReGIR"), showReGIR ? 1u : 0u);
+                s.Constant(RHI::InputName("showReservoirWeight"), showWeight ? 1u : 0u);
+                s.Constant(RHI::InputName("showTemporalWinner"), showWinner ? 1u : 0u);
                 s.Constant(RHI::InputName("mainViewIndex"), mainView ? mainView->m_index : 0u);
                 // Only the signal being presented: the shader reads no input this Scope leaves
                 // unbound, and the others' resources need not exist this frame.
-                if (showReGIR)
+                if (showWeight)
+                {
+                    const auto& weights = showInitialWeight
+                        ? ReSTIRDIReservoirs::InitialWeights : ReSTIRDIReservoirs::FinalWeights;
+                    s.ReadImage(weights).Bind(RHI::InputName("g_ReservoirWeights"));
+                }
+                else if (showWinner)
+                {
+                    s.ReadImage(ReSTIRDIReservoirs::TemporalWinner).Bind(RHI::InputName("g_TemporalWinner"));
+                }
+                else if (showReGIR)
                 {
                     s.ReadBuffer(reGIRParameters);
                     s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)

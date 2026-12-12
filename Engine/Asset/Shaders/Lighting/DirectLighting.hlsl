@@ -89,9 +89,9 @@ PSOutput PSMain(VSOutput input)
         return output;
     }
 
-    const DirectLightingSample lighting = ShadeDirectLightSample(surface, selected, settings);
-    // Visibility and the hit distance are this pass's half of the record: the sample and the
-    // weights stay exactly as the sampling pass wrote them.
+    const DirectLightingSample lighting = ShadeDirectLightSample(surface, selected, settings,
+        IsReSTIRDIReservoirVisible(reservoir));
+    // Finalize visibility and hit distance without changing the resampling weights.
     ReSTIRDIReservoir shaded = reservoir;
     shaded.visibility = lighting.Visibility;
     shaded.hitT = lighting.HitDistance;

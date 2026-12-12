@@ -61,6 +61,28 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         const WeightedDirectLightSample selected = SampleReSTIRDI(surface, settings,
             g_ReGIRLightSlots, g_Scope.reGIRSlotsPerCell, g_MaterialSampler, sequence);
         reservoir = MakeReservoirFromSelected(selected);
+        if (IsValidReSTIRDIReservoir(reservoir))
+        {
+            // The BRDF ray already hit this emitter at the current receiver.
+            bool visible = selected.FoundByBrdf;
+            if (!visible)
+            {
+                LightSample light;
+                if (ReconstructReservoirLight(surface, reservoir, g_MaterialSampler, light))
+                {
+                    visible = TestDirectLightVisibility(g_RayTracingScene, surface, light, settings, false);
+                }
+            }
+            if (visible)
+            {
+                reservoir.visibility = kReSTIRDIReservoirVisibleBit;
+            }
+            else
+            {
+                // This zero estimate still participates in temporal normalization.
+                reservoir = EmptyReSTIRDIReservoir(reservoir.M);
+            }
+        }
     }
 
     StoreReSTIRDIReservoir(g_ReservoirSample, g_ReservoirWeights, pixel, reservoir);

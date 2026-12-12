@@ -100,18 +100,30 @@ float2 DirectLightBrdfMisWeights(LightSample light, float brdfPdf)
     return MISBalanceHeuristic(densities);
 }
 
+float EvaluateDirectLightTarget(DirectLightingSurface surface, LightSample candidate,
+    bool testGeometricNormal, out BRDFResult brdf)
+{
+    brdf = (BRDFResult)0;
+    if (!any(candidate.Radiance > 0.0)
+        || (testGeometricNormal && dot(surface.Geometry.WorldGeometricNormal, candidate.Direction) <= 0.0))
+    {
+        return 0.0;
+    }
+
+    brdf = EvaluateRayTracingBRDF(surface.Material, surface.ViewDirection, candidate.Direction);
+    return LuminanceRec709((brdf.Diffuse + brdf.Specular) * max(candidate.Radiance, 0.0));
+}
+
 void StreamRISCandidate(DirectLightingSurface surface, LightSample candidate,
     float contributionScale, float randomSample, bool testGeometricNormal, bool foundByBrdf,
     inout float weightSum, inout WeightedDirectLightSample selected)
 {
-    if (!(contributionScale > 0.0) || !any(candidate.Radiance > 0.0)
-        || (testGeometricNormal && dot(surface.Geometry.WorldGeometricNormal, candidate.Direction) <= 0.0))
+    if (!(contributionScale > 0.0))
     {
         return;
     }
-
-    const BRDFResult brdf = EvaluateRayTracingBRDF(surface.Material, surface.ViewDirection, candidate.Direction);
-    const float target = LuminanceRec709((brdf.Diffuse + brdf.Specular) * max(candidate.Radiance, 0.0));
+    BRDFResult brdf;
+    const float target = EvaluateDirectLightTarget(surface, candidate, testGeometricNormal, brdf);
     const float weight = contributionScale * target;
     if (!(weight > 0.0) || !isfinite(weight))
     {

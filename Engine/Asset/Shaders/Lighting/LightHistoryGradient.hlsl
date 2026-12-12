@@ -140,13 +140,6 @@ bool EvaluateSampleLuminance(ProbeSurface surface, RayTracingMaterial material, 
     return true;
 }
 
-float3 PreviousViewUVToWorld(ViewData view, float2 previousViewUV, float deviceZ)
-{
-    const float2 ndc = previousViewUV * float2(2.0, -2.0) + float2(-1.0, 1.0);
-    const float4 world = mul(view.prevInvViewProj, float4(ndc, deviceZ, 1.0));
-    return world.xyz / world.w;
-}
-
 float3 PreviousReceiverPosition(ViewData view, TemporalSurface surface, float2 previousViewUV,
     float previousViewZ, float3 currentWorldPosition)
 {
@@ -198,9 +191,7 @@ void EvaluateProbe(ViewData view, ProbeCandidate probe, inout float4 gradient)
         {
             return;
         }
-        const float2 previousRasterUV = TemporalBufferPixelToViewUV(view, float2(probe.PreviousPixel) + 0.5);
-        const float2 sourceViewUV = previousRasterUV - TemporalNDCToUVDelta(view.temporalAAJitter.zw);
-        sourceWorldPosition = PreviousViewUVToWorld(view, sourceViewUV, previousDeviceZ);
+        sourceWorldPosition = PreviousSurfaceWorldPosition(view, probe.PreviousPixel, previousDeviceZ);
         sourceEye = mul(view.prevInvView, viewOrigin).xyz;
     }
     const float3 previousReceiver = PreviousReceiverPosition(

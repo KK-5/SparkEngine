@@ -2,7 +2,7 @@
 // Section 3.2 of Document/ReSTIR_DI_RIS.md owns the design; this file owns the bit layout,
 // so the initial sampling pass and every consumer pack and unpack identically.
 //
-// Sample plane,  R32G32B32A32_UINT: lightData, primitiveIndex, uvData, M
+// Sample plane,  R32G32B32A32_UINT: lightData, primitiveIndex, uvData, asuint(M)
 // Weights plane, R32G32B32A32_UINT: targetPdf, weight, packedSourcePdfAndVisibility, hitT
 //
 // lightData != 0 means a sample reference is present. A zero-contribution estimate can carry M.
@@ -28,25 +28,27 @@ struct ReSTIRDIReservoir
     // Two 16-bit UNORM coordinates: mesh barycentric weights 1 and 2, or rect and
     // directional cone coordinates in [0, 1). Delta lights store zero.
     uint uvData;
-    // Number of initial RIS estimates represented, including zero-contribution estimates.
-    uint M;
+    // Fractional confidence in units of initial RIS estimates, including zero estimates.
+    float M;
     // Target score in light sample coordinates: unoccluded contribution luminance / sourcePdf.
     float targetPdf;
     // Normalized weight in the same measure as targetPdf.
     float weight;
-    // The initial sample's PDF before its coordinates were quantized. A zero PDF denotes a
-    // record that already stores solid-angle values, including records from before conversion.
+    // Positive conditional PDF used to compute targetPdf for the selected sample.
     float sourcePdf;
-    // Visibility from the pixel that shaded the sample. Zero until shading runs.
+    // Before shading, one proves visibility at this receiver and zero requires a test.
+    // After shading, this is the final visibility used for lighting.
     uint visibility;
     // World-space distance to the selected light when visible, to the nearest occluder when
     // not: the distance guide RELAX consumes. Reused together with the visibility.
     float hitT;
 };
 
-ReSTIRDIReservoir EmptyReSTIRDIReservoir()
+ReSTIRDIReservoir EmptyReSTIRDIReservoir(float count = 0.0)
 {
-    return (ReSTIRDIReservoir)0;
+    ReSTIRDIReservoir reservoir = (ReSTIRDIReservoir)0;
+    reservoir.M = count;
+    return reservoir;
 }
 
 bool IsValidReSTIRDIReservoir(ReSTIRDIReservoir reservoir)
@@ -92,12 +94,12 @@ bool IsReSTIRDIReservoirVisible(ReSTIRDIReservoir reservoir)
 
 float GetReSTIRDIReservoirSolidAngleTarget(ReSTIRDIReservoir reservoir)
 {
-    return reservoir.sourcePdf > 0.0 ? reservoir.targetPdf * reservoir.sourcePdf : reservoir.targetPdf;
+    return reservoir.targetPdf * reservoir.sourcePdf;
 }
 
-float GetReSTIRDIReservoirSolidAngleWeight(ReSTIRDIReservoir reservoir)
+float GetReSTIRDIReservoirSolidAngleWeight(ReSTIRDIReservoir reservoir, float lightPdf)
 {
-    return reservoir.sourcePdf > 0.0 ? reservoir.weight / reservoir.sourcePdf : reservoir.weight;
+    return reservoir.weight / lightPdf;
 }
 
 // The unoccluded luminance estimate of the selected sample: the score reuse stages use
@@ -130,14 +132,13 @@ LightSampleLocation MakeReSTIRDIReservoirLocation(ReSTIRDIReservoir reservoir)
     return location;
 }
 
-// A source can contribute to M even when it has no selected sample. The shading pass fills in
-// visibility and hit distance for records with a selected sample.
+// A source can contribute to M even when it has no selected sample.
 ReSTIRDIReservoir MakeReSTIRDIReservoir(LightSampleLocation location, float targetPdf,
-    float weight, float sourcePdf, bool foundByBrdf, uint M)
+    float weight, float sourcePdf, bool foundByBrdf, float M)
 {
-    ReSTIRDIReservoir reservoir = EmptyReSTIRDIReservoir();
-    reservoir.M = M;
-    if (location.LightSlotId == INVALID_LIGHT_SLOT || !(targetPdf > 0.0) || !(weight > 0.0))
+    ReSTIRDIReservoir reservoir = EmptyReSTIRDIReservoir(M);
+    if (location.LightSlotId == INVALID_LIGHT_SLOT || !(sourcePdf > 0.0) || !isfinite(sourcePdf)
+        || !(targetPdf > 0.0) || !isfinite(targetPdf) || !(weight > 0.0) || !isfinite(weight))
     {
         return reservoir;
     }
@@ -153,11 +154,17 @@ ReSTIRDIReservoir MakeReSTIRDIReservoir(LightSampleLocation location, float targ
 
 ReSTIRDIReservoir UnpackReSTIRDIReservoir(uint4 sampleWords, uint4 weightsWords)
 {
+    // A sampled pixel always contributes at least its own M = 1. Reject old
+    // integer counts after shader reload. Zero also serves weights-only reads.
+    if (sampleWords.w != 0u && sampleWords.w < asuint(1.0f))
+    {
+        return EmptyReSTIRDIReservoir();
+    }
     ReSTIRDIReservoir reservoir;
     reservoir.lightData = sampleWords.x;
     reservoir.primitiveIndex = sampleWords.y;
     reservoir.uvData = sampleWords.z;
-    reservoir.M = sampleWords.w;
+    reservoir.M = asfloat(sampleWords.w);
     reservoir.targetPdf = asfloat(weightsWords.x);
     reservoir.weight = asfloat(weightsWords.y);
     reservoir.sourcePdf = asfloat(weightsWords.z >> 1u);
@@ -168,7 +175,7 @@ ReSTIRDIReservoir UnpackReSTIRDIReservoir(uint4 sampleWords, uint4 weightsWords)
 
 uint4 PackReSTIRDIReservoirSample(ReSTIRDIReservoir reservoir)
 {
-    return uint4(reservoir.lightData, reservoir.primitiveIndex, reservoir.uvData, reservoir.M);
+    return uint4(reservoir.lightData, reservoir.primitiveIndex, reservoir.uvData, asuint(reservoir.M));
 }
 
 uint4 PackReSTIRDIReservoirWeights(ReSTIRDIReservoir reservoir)

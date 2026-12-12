@@ -94,4 +94,19 @@ bool IsTemporalDepthConsistent(float expectedViewZ, float previousDeviceZ,
     return isfinite(actualViewZ) && actualViewZ > 0.0 && abs(actualViewZ - expectedViewZ) <= tolerance;
 }
 
+float3 PreviousViewUVToWorld(ViewData view, float2 previousViewUV, float deviceZ)
+{
+    const float2 ndc = previousViewUV * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 position = mul(view.prevInvViewProj, float4(ndc, deviceZ, 1.0));
+    return position.xyz / position.w;
+}
+
+// The previous frame's surface position at a previous-frame pixel.
+float3 PreviousSurfaceWorldPosition(ViewData view, int2 previousPixel, float previousDeviceZ)
+{
+    const float2 previousRasterUV = TemporalBufferPixelToViewUV(view, float2(previousPixel) + 0.5);
+    const float2 previousViewUV = previousRasterUV - TemporalNDCToUVDelta(view.temporalAAJitter.zw);
+    return PreviousViewUVToWorld(view, previousViewUV, previousDeviceZ);
+}
+
 #endif // SPARK_LIB_TEMPORAL_REPROJECTION_HLSLI

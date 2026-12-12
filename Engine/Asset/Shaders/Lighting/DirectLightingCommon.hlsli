@@ -1,5 +1,4 @@
-// Surface and settings construction shared by the ReSTIR DI initial sampling pass and the
-// shading pass, so the two cannot drift apart on material fields or on the ray bias.
+// Surface, ray settings and sample reconstruction shared by the ReSTIR DI passes.
 #ifndef SPARK_LIB_DIRECT_LIGHTING_COMMON_HLSLI
 #define SPARK_LIB_DIRECT_LIGHTING_COMMON_HLSLI
 
@@ -7,7 +6,7 @@
 #include <Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli>
 #include <Shaders/Lib/Sample/ReSTIRDIReservoir.hlsli>
 
-// The surface both passes shade with. `worldGeometricNormal` need not be normalized.
+// `worldGeometricNormal` need not be normalized.
 DirectLightingSurface MakeDirectLightingSurface(GBufferData gbuffer, float3 worldPosition,
     float3 worldGeometricNormal, float3 shadowOriginOffset, float3 eye)
 {
@@ -33,53 +32,80 @@ RayTracingLightingSettings MakeDirectLightingSettings(float3 worldPosition)
     return settings;
 }
 
-// The sampling result as a reservoir record. M is one: each source's candidate count is
-// already folded into the streaming weights. Visibility and the hit distance are left for the
-// shading pass to fill in.
-ReSTIRDIReservoir MakeReservoirFromSelected(WeightedDirectLightSample selected)
+bool TestDirectLightVisibility(RaytracingAccelerationStructure scene, DirectLightingSurface surface,
+    LightSample light, RayTracingLightingSettings settings, bool foundByBrdf)
 {
-    const float sourcePdf = selected.Light.Pdf;
-    if (sourcePdf > 0.0 && isfinite(sourcePdf))
+    RayDesc shadowRay;
+    if (!foundByBrdf && MakeSampledLightShadowRay(surface.Geometry, light, settings, surface.ShadowOriginOffset, shadowRay))
     {
-        const float targetPdf = selected.Target / sourcePdf;
-        const float weight = selected.Weight * sourcePdf;
-        if (targetPdf > 0.0 && isfinite(targetPdf) && weight > 0.0 && isfinite(weight))
+        if (!TraceOpaqueVisibility(scene, shadowRay, settings.InstanceMask))
         {
-            return MakeReSTIRDIReservoir(selected.Light.Location, targetPdf, weight, sourcePdf,
-                selected.FoundByBrdf, 1u);
+            return false;
         }
     }
 
-    // Keep the original representation if the conversion cannot be stored in FP32.
-    return MakeReSTIRDIReservoir(selected.Light.Location, selected.Target, selected.Weight, 0.0,
-        selected.FoundByBrdf, 1u);
+    // BRDF proposals found the emitter on this ray in the reference frame. In the other frame
+    // it needs a fresh test. Light proposals for mesh emitters use the same admissibility test.
+    if (SupportSampleDirectLightWithBrdf(light, settings))
+    {
+        RayDesc receiverRay = MakeDirectLightingReceiverRay(surface.Geometry, light.Direction, settings);
+        receiverRay.TMax = light.Distance - settings.RayBias;
+        if (receiverRay.TMax > receiverRay.TMin)
+        {
+            return TraceOpaqueVisibility(scene, receiverRay, settings.InstanceMask);
+        }
+    }
+    return true;
 }
 
-// The sample a reservoir record names, reconstructed for the current surface. False for an
-// empty record, or one whose light no longer exists here. The record carries whether the BRDF
-// proposal found the sample, so a light-proposal mesh sample still takes its admissibility
-// test in ShadeDirectLightSample while a BRDF-found one needs no ray at all.
-bool ReconstructDirectLightingSample(DirectLightingSurface surface, ReSTIRDIReservoir reservoir,
-    SamplerState materialSampler, out WeightedDirectLightSample selected)
+// The sampling result as a reservoir record. M is one: each source's candidate count is
+// already folded into the streaming weights.
+ReSTIRDIReservoir MakeReservoirFromSelected(WeightedDirectLightSample selected)
 {
-    selected = (WeightedDirectLightSample)0;
+    const float sourcePdf = selected.Light.Pdf;
+    if (!(sourcePdf > 0.0) || !isfinite(sourcePdf))
+    {
+        return EmptyReSTIRDIReservoir(1.0);
+    }
+
+    const float targetPdf = selected.Target / sourcePdf;
+    const float weight = selected.Weight * sourcePdf;
+    return MakeReSTIRDIReservoir(selected.Light.Location, targetPdf, weight, sourcePdf,
+        selected.FoundByBrdf, 1.0);
+}
+
+// Test visibility and shade at the same quantized light coordinates.
+bool ReconstructReservoirLight(DirectLightingSurface surface, ReSTIRDIReservoir reservoir,
+    SamplerState materialSampler, out LightSample light)
+{
+    light = (LightSample)0;
     if (!IsValidReSTIRDIReservoir(reservoir))
     {
         return false;
     }
 
     const LightSamplingContext context = MakeDirectLightingSamplingContext(surface.Geometry.WorldPosition);
-    LightSample light;
     if (!ReconstructLightSample(context, MakeReSTIRDIReservoirLocation(reservoir),
-            GetLight(GetReSTIRDIReservoirLightSlot(reservoir)), materialSampler, light)
-        || !(light.Pdf > 0.0) || !any(light.Radiance > 0.0))
+            GetLight(GetReSTIRDIReservoirLightSlot(reservoir)), materialSampler, light))
+    {
+        return false;
+    }
+    return light.Pdf > 0.0 && any(light.Radiance > 0.0);
+}
+
+bool ReconstructDirectLightingSample(DirectLightingSurface surface, ReSTIRDIReservoir reservoir,
+    SamplerState materialSampler, out WeightedDirectLightSample selected)
+{
+    selected = (WeightedDirectLightSample)0;
+    LightSample light;
+    if (!ReconstructReservoirLight(surface, reservoir, materialSampler, light))
     {
         return false;
     }
 
     selected.Light = light;
     selected.Brdf = EvaluateRayTracingBRDF(surface.Material, surface.ViewDirection, light.Direction);
-    selected.Weight = GetReSTIRDIReservoirSolidAngleWeight(reservoir);
+    selected.Weight = GetReSTIRDIReservoirSolidAngleWeight(reservoir, light.Pdf);
     selected.Target = GetReSTIRDIReservoirSolidAngleTarget(reservoir);
     selected.FoundByBrdf = IsReSTIRDIReservoirFoundByBrdf(reservoir);
     return true;

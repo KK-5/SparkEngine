@@ -16,7 +16,7 @@
 //! multiplier, source PDF and visibility, hit distance). Only the final pair crosses frames.
 namespace Spark::Render::ReSTIRDIReservoirs
 {
-    //! lightData, primitiveIndex, uvData, M.
+    //! lightData, primitiveIndex, uvData, asuint(M) for fractional confidence.
     constexpr RHI::Format kSampleFormat = RHI::Format::R32G32B32A32_UINT;
     //! targetPdf, weight, packedSourcePdfAndVisibility, hitT.
     constexpr RHI::Format kWeightsFormat = RHI::Format::R32G32B32A32_UINT;
@@ -24,6 +24,7 @@ namespace Spark::Render::ReSTIRDIReservoirs
     inline const RHI::AttachmentId InitialSample("ReservoirInitialSample");
     inline const RHI::AttachmentId InitialWeights("ReservoirInitialWeights");
     inline const RHI::AttachmentId TemporalSamplePositions("TemporalSamplePositions");
+    inline const RHI::AttachmentId TemporalWinner("ReSTIRDITemporalWinner");
     inline const RHI::AttachmentId FinalSample("ReservoirFinalSample");
     inline const RHI::AttachmentId FinalWeights("ReservoirFinalWeights");
 
