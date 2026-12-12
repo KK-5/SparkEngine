@@ -54,14 +54,13 @@ namespace Spark::Render
                     return;
                 }
 
-                // Created before readiness is known: a reader of last frame's copy runs only
-                // while this pass creates the images (LinkPreviousFrameReads asserts otherwise).
+                // The temporal pass consumes an initial record even when lighting is unavailable.
                 const auto width = static_cast<uint32_t>(size.x);
                 const auto height = static_cast<uint32_t>(size.y);
-                p.CreateImage(ReSTIRDIReservoirs::FinalSample,
-                    ReSTIRDIReservoirs::FinalSampleDescriptor(width, height));
-                p.CreateImage(ReSTIRDIReservoirs::FinalWeights,
-                    ReSTIRDIReservoirs::FinalWeightsDescriptor(width, height));
+                p.CreateImage(ReSTIRDIReservoirs::InitialSample,
+                    ReSTIRDIReservoirs::SampleDescriptor(width, height));
+                p.CreateImage(ReSTIRDIReservoirs::InitialWeights,
+                    ReSTIRDIReservoirs::WeightsDescriptor(width, height));
 
                 auto& rhiContext = *RHI::RHIExecuteContext::Current();
                 const ViewIndex* viewRow = FindFirstViewComponent<MainViewTag, ViewIndex>(rhiContext);
@@ -124,9 +123,9 @@ namespace Spark::Render
                         .View(RHI::BufferViewDescriptor::CreateStructured(0, slotCount, ReGIRLightSlotStride))
                         .Bind(RHI::InputName("g_ReGIRLightSlots"));
                 }
-                scope.WriteImage(ReSTIRDIReservoirs::FinalSample)
+                scope.WriteImage(ReSTIRDIReservoirs::InitialSample)
                     .Bind(RHI::InputName("g_ReservoirSample"));
-                scope.WriteImage(ReSTIRDIReservoirs::FinalWeights)
+                scope.WriteImage(ReSTIRDIReservoirs::InitialWeights)
                     .Bind(RHI::InputName("g_ReservoirWeights"));
                 scope.Sampler(RHI::InputName("g_MaterialSampler"), RHI::SamplerState::Create(
                     RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Wrap));

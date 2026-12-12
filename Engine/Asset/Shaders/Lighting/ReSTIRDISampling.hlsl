@@ -1,7 +1,5 @@
-// ReSTIR DI light sampling, one reservoir record per G-buffer pixel. It writes the sample
-// image and the weights image; DirectLighting.hlsl re-reads them and shades the selected
-// sample, and temporal and spatial reuse will read them too. Every pixel the view covers
-// writes a record, empty when it has no candidate, so no consumer reads uninitialized data.
+// ReSTIR DI light sampling, one initial reservoir per G-buffer pixel for temporal reuse.
+// Every pixel in the view writes a record, including surfaces without a selected light.
 // Section 3.2 of Document/ReSTIR_DI_RIS.md.
 #include <Shaders/ViewBindings.hlsli>
 #include "DirectLightingCommon.hlsli"

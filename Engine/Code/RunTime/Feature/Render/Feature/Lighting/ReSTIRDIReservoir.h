@@ -13,9 +13,7 @@
 //!
 //! A reservoir is two images: the sample it selected (light slot, triangle, emitter
 //! coordinates, candidate count) and the weights that value it (target score, final
-//! multiplier, source PDF and visibility, hit distance). One pair exists today, the frame's final reservoir:
-//! the initial sampling pass writes it, the shading pass fills in visibility, and temporal and
-//! spatial reuse will read it. See section 3.2 of Document/ReSTIR_DI_RIS.md.
+//! multiplier, source PDF and visibility, hit distance). Only the final pair crosses frames.
 namespace Spark::Render::ReSTIRDIReservoirs
 {
     //! lightData, primitiveIndex, uvData, M.
@@ -23,7 +21,9 @@ namespace Spark::Render::ReSTIRDIReservoirs
     //! targetPdf, weight, packedSourcePdfAndVisibility, hitT.
     constexpr RHI::Format kWeightsFormat = RHI::Format::R32G32B32A32_UINT;
 
-    //! The frame's final reservoir: the sample it selected, and that sample's weights.
+    inline const RHI::AttachmentId InitialSample("ReservoirInitialSample");
+    inline const RHI::AttachmentId InitialWeights("ReservoirInitialWeights");
+    inline const RHI::AttachmentId TemporalSamplePositions("TemporalSamplePositions");
     inline const RHI::AttachmentId FinalSample("ReservoirFinalSample");
     inline const RHI::AttachmentId FinalWeights("ReservoirFinalWeights");
 
@@ -38,12 +38,12 @@ namespace Spark::Render::ReSTIRDIReservoirs
         return descriptor;
     }
 
-    inline RHI::ImageDescriptor FinalSampleDescriptor(uint32_t width, uint32_t height)
+    inline RHI::ImageDescriptor SampleDescriptor(uint32_t width, uint32_t height)
     {
         return MakeDescriptor(width, height, kSampleFormat);
     }
 
-    inline RHI::ImageDescriptor FinalWeightsDescriptor(uint32_t width, uint32_t height)
+    inline RHI::ImageDescriptor WeightsDescriptor(uint32_t width, uint32_t height)
     {
         return MakeDescriptor(width, height, kWeightsFormat);
     }

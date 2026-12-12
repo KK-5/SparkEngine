@@ -39,6 +39,7 @@
 #include <Feature/Lighting/LightsPass.h>
 #include <Feature/Lighting/DirectLightingPass.h>
 #include <Feature/Lighting/ReSTIRDISamplingPass.h>
+#include <Feature/Lighting/ReSTIRDITemporalPass.h>
 #include <Feature/Lighting/LightHistoryGradientPass.h>
 #include <Feature/Lighting/RTXDIGradientPass.h>
 #include <Feature/Lighting/ReGIRBuildPass.h>
@@ -270,6 +271,7 @@ namespace Spark::Render
         // so the two can be replaced independently by temporal and spatial reuse.
         ReGIRBuildPass::SetUp(passContext);
         ReSTIRDISamplingPass::SetUp(passContext);
+        ReSTIRDITemporalPass::SetUp(passContext);
         DirectLightingPass::SetUp(passContext);
         LightHistoryGradientPass::SetUp(passContext);
         RTXDIGradientPass::SetUp(passContext);

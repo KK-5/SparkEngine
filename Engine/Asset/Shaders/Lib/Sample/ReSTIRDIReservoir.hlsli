@@ -64,6 +64,27 @@ bool IsReSTIRDIReservoirFoundByBrdf(ReSTIRDIReservoir reservoir)
     return (reservoir.lightData & kReSTIRDIReservoirFoundByBrdfBit) != 0u;
 }
 
+// SceneLights keeps the two sides of a persistent slot together. A mesh sample also
+// needs the same triangle indexing, and a directional cone must stay in the same measure.
+bool IsReSTIRDILightMappingValid(LightData source, LightData destination, uint primitiveIndex)
+{
+    if (source.type == LIGHT_TYPE_INVALID || source.type != destination.type)
+    {
+        return false;
+    }
+    if (source.type == LIGHT_TYPE_EMISSIVE_MESH)
+    {
+        return all(source.typeData[3] == destination.typeData[3])
+            && primitiveIndex < DecodeEmissiveLight(source).geometry.TriangleCount;
+    }
+    if (source.type == LIGHT_TYPE_DIRECTIONAL)
+    {
+        return (DecodeAnalyticLight(source).directionalConeHeight <= 1e-12)
+            == (DecodeAnalyticLight(destination).directionalConeHeight <= 1e-12);
+    }
+    return IsAnalyticLight(source.type);
+}
+
 bool IsReSTIRDIReservoirVisible(ReSTIRDIReservoir reservoir)
 {
     return reservoir.visibility != 0u;

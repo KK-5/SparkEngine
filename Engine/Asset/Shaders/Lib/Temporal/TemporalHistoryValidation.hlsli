@@ -8,6 +8,8 @@
 #define SPARK_LIB_TEMPORAL_HISTORY_VALIDATION_HLSLI
 
 #include <Shaders/Lib/Temporal/TemporalReprojection.hlsli>
+#include <Shaders/Lib/DeferredShadingCommon.hlsli>
+#include <Shaders/Lib/Sample/MurmurHash3.hlsli>
 
 // 3x3 footprint; index 4 is the centre.
 static const int2 kTemporalNeighbourOffsets[9] = {
@@ -254,6 +256,146 @@ TemporalHistoryValidation ValidateTemporalHistory(ViewData view, int2 minPx, int
     }
     result.Valid = ValidateTemporalDepthEnvelope(view, minPx, maxPx, center, result.PreviousRasterViewUV,
         settings.DepthRejectionBias, currentDepth, currentVelocity, previousDepth, result.EdgeStrength);
+    return result;
+}
+
+// Single-source search for resampling. Pixel is absolute and remains valid for a fallback,
+// which may supply a reservoir but cannot establish a correspondence for temporal gradients.
+struct TemporalSurfaceMatch
+{
+    int2 Pixel;
+    bool Fallback;
+};
+
+struct TemporalSurfaceSearchSettings
+{
+    float NormalThreshold;
+    float DepthThreshold;
+    bool EnablePermutation;
+    bool EnableFallback;
+};
+
+bool IsTemporalSurfaceSimilar(float3 normal, float3 candidateNormal, float expectedZ, float candidateZ,
+    TemporalSurfaceSearchSettings settings)
+{
+    const float depthTolerance = settings.DepthThreshold * max(expectedZ, candidateZ);
+    return dot(normal, candidateNormal) >= settings.NormalThreshold
+        && (settings.DepthThreshold <= 0.0 || abs(expectedZ - candidateZ) <= depthTolerance);
+}
+
+// Spark's G-buffer has no curvature-adjusted roughness. Avoid permuting thin features and
+// silhouettes when the current pixel's immediate neighbors disagree in depth or normal.
+bool CanPermuteTemporalHistory(ViewData view, TemporalSurface center, float3 normal,
+    Texture2D<float> depthTexture, Texture2D<float4> normalTexture, TemporalSurfaceSearchSettings settings)
+{
+    int2 minPx, maxPx;
+    TemporalViewPixelBounds(view, minPx, maxPx);
+    const float viewZ = ConvertFromDeviceZ(view, center.DeviceZ);
+    [unroll]
+    for (int i = 1; i < 9; i += 2)
+    {
+        const int2 pixel = clamp(center.Pixel + kTemporalNeighbourOffsets[i], minPx, maxPx);
+        const float depth = depthTexture.Load(int3(pixel, 0));
+        const float3 neighborNormal = normalize(DecodeNormal(normalTexture.Load(int3(pixel, 0)).xyz));
+        if (depth <= 0.0 || !IsTemporalSurfaceSimilar(normal, neighborNormal, viewZ,
+            ConvertFromDeviceZ(view, depth), settings))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// One common translation per frame keeps the 4x4 reflection a permutation.
+int2 PermuteTemporalPixel(int2 pixel, uint frameRandom)
+{
+    const int2 phase = int2(frameRandom & 3u, (frameRandom >> 2u) & 3u);
+    return ((pixel + phase) ^ int2(3, 3)) - phase;
+}
+
+float2 TemporalSearchRandom(uint seed, uint attempt)
+{
+    return float2(MurmurHash3Random(seed, 2u * attempt), MurmurHash3Random(seed, 2u * attempt + 1u));
+}
+
+TemporalSurfaceMatch FindTemporalSurface(ViewData view, TemporalSurface center, float3 normal,
+    Texture2D<float> previousDepth, Texture2D<float4> previousNormal, Texture2D<float4> previousSurface,
+    uint shadingModel, TemporalSurfaceSearchSettings settings, uint frameRandom, uint pixelSeed)
+{
+    TemporalSurfaceMatch result;
+    result.Pixel = int2(-1, -1);
+    result.Fallback = false;
+    if (view.temporalHistoryValid == 0 || center.DeviceZ <= 0.0 || !IsTemporalSurfaceMotionValid(center))
+    {
+        return result;
+    }
+
+    const float expectedZ = TemporalExpectedPreviousViewZ(view, center, 0.0);
+    if (!(expectedZ > 0.0) || !isfinite(expectedZ))
+    {
+        return result;
+    }
+
+    int2 minPx, maxPx;
+    TemporalViewPixelBounds(view, minPx, maxPx);
+    const float2 rasterUV = TemporalBufferPixelToViewUV(view, float2(center.Pixel) + 0.5);
+    const float2 previousUV = ReprojectTemporalDepthUV(view, rasterUV, center.Velocity.xy);
+    float2 previousPosition = previousUV * view.viewSizeAndInvSize.xy - 0.5;
+    if (!settings.EnablePermutation)
+    {
+        previousPosition += TemporalSearchRandom(pixelSeed, 0u) - 0.5;
+    }
+    const int2 basePixel = int2(round(previousPosition));
+    const uint regularAttempts = 9u;
+    const uint attempts = regularAttempts + (settings.EnableFallback ? 1u : 0u);
+    [loop]
+    for (uint i = 0u; i < attempts; ++i)
+    {
+        const bool fallback = i == regularAttempts;
+        int2 localPixel = basePixel;
+        if (fallback)
+        {
+            localPixel = PermuteTemporalPixel(center.Pixel - minPx, frameRandom);
+        }
+        else if (i == 0u)
+        {
+            if (settings.EnablePermutation)
+            {
+                localPixel = PermuteTemporalPixel(basePixel, frameRandom);
+            }
+        }
+        else
+        {
+            // RTXDI's full-resolution offsets truncate towards zero and favor the center.
+            localPixel += int2((TemporalSearchRandom(pixelSeed, i) - 0.5) * 4.0);
+        }
+
+        const int2 pixel = minPx + localPixel;
+        if (any(pixel < minPx) || any(pixel > maxPx))
+        {
+            continue;
+        }
+        const float deviceZ = previousDepth.Load(int3(pixel, 0));
+        uint model, mask;
+        DecodeShadingModel(previousSurface.Load(int3(pixel, 0)).a, model, mask);
+        if (deviceZ <= 0.0 || model != shadingModel)
+        {
+            continue;
+        }
+        if (!fallback)
+        {
+            const float candidateZ = ConvertFromDeviceZ(view.prevInvDeviceZToViewZ, deviceZ);
+            const float3 candidateNormal = normalize(DecodeNormal(previousNormal.Load(int3(pixel, 0)).xyz));
+            if (!IsTemporalSurfaceSimilar(normal, candidateNormal, expectedZ, candidateZ, settings))
+            {
+                continue;
+            }
+        }
+
+        result.Pixel = pixel;
+        result.Fallback = fallback;
+        break;
+    }
     return result;
 }
 
