@@ -38,7 +38,20 @@ RayTracingLightingSettings MakeDirectLightingSettings(float3 worldPosition)
 // shading pass to fill in.
 ReSTIRDIReservoir MakeReservoirFromSelected(WeightedDirectLightSample selected)
 {
-    return MakeReSTIRDIReservoir(selected.Light.Location, selected.Target, selected.Weight,
+    const float sourcePdf = selected.Light.Pdf;
+    if (sourcePdf > 0.0 && isfinite(sourcePdf))
+    {
+        const float targetPdf = selected.Target / sourcePdf;
+        const float weight = selected.Weight * sourcePdf;
+        if (targetPdf > 0.0 && isfinite(targetPdf) && weight > 0.0 && isfinite(weight))
+        {
+            return MakeReSTIRDIReservoir(selected.Light.Location, targetPdf, weight, sourcePdf,
+                selected.FoundByBrdf, 1u);
+        }
+    }
+
+    // Keep the original representation if the conversion cannot be stored in FP32.
+    return MakeReSTIRDIReservoir(selected.Light.Location, selected.Target, selected.Weight, 0.0,
         selected.FoundByBrdf, 1u);
 }
 
@@ -66,8 +79,8 @@ bool ReconstructDirectLightingSample(DirectLightingSurface surface, ReSTIRDIRese
 
     selected.Light = light;
     selected.Brdf = EvaluateRayTracingBRDF(surface.Material, surface.ViewDirection, light.Direction);
-    selected.Weight = reservoir.weight;
-    selected.Target = reservoir.targetPdf;
+    selected.Weight = GetReSTIRDIReservoirSolidAngleWeight(reservoir);
+    selected.Target = GetReSTIRDIReservoirSolidAngleTarget(reservoir);
     selected.FoundByBrdf = IsReSTIRDIReservoirFoundByBrdf(reservoir);
     return true;
 }

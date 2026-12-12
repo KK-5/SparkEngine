@@ -245,8 +245,9 @@ float2 ShadeSampleInOtherFrame(ViewData view, bool referencePrevious, int2 refer
     }
 
     const BRDFResult brdf = EvaluateRayTracingBRDF(surface.Material, surface.ViewDirection, light.Direction);
-    const float3 diffuse = brdf.Diffuse * light.Radiance * reservoir.weight;
-    const float3 specular = brdf.Specular * light.Radiance * reservoir.weight;
+    const float weight = GetReSTIRDIReservoirSolidAngleWeight(reservoir);
+    const float3 diffuse = brdf.Diffuse * light.Radiance * weight;
+    const float3 specular = brdf.Specular * light.Radiance * weight;
     return float2(LuminanceRec709(diffuse), LuminanceRec709(specular));
 }
 

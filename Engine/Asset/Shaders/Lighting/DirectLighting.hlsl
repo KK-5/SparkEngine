@@ -93,7 +93,7 @@ PSOutput PSMain(VSOutput input)
     // Visibility and the hit distance are this pass's half of the record: the sample and the
     // weights stay exactly as the sampling pass wrote them.
     ReSTIRDIReservoir shaded = reservoir;
-    shaded.packedVisibility = lighting.Visibility;
+    shaded.visibility = lighting.Visibility;
     shaded.hitT = lighting.HitDistance;
     StoreReSTIRDIReservoirVisibility(g_ReservoirWeights, pixel, shaded);
 

@@ -65,7 +65,7 @@ struct ProbeCandidate
 // or occluded record, which is what makes a shadow appear as a change.
 float VisibleReservoirScore(ReSTIRDIReservoir reservoir)
 {
-    return IsReSTIRDIReservoirVisible(reservoir) ? reservoir.targetPdf : 0.0;
+    return IsReSTIRDIReservoirVisible(reservoir) ? GetReSTIRDIReservoirSolidAngleTarget(reservoir) : 0.0;
 }
 
 // The bias under the change^2/brightness score: a dim pixel whose lighting changed beats

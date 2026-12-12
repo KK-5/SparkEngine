@@ -13,14 +13,14 @@
 //!
 //! A reservoir is two images: the sample it selected (light slot, triangle, emitter
 //! coordinates, candidate count) and the weights that value it (target score, final
-//! multiplier, visibility, hit distance). One pair exists today, the frame's final reservoir:
+//! multiplier, source PDF and visibility, hit distance). One pair exists today, the frame's final reservoir:
 //! the initial sampling pass writes it, the shading pass fills in visibility, and temporal and
 //! spatial reuse will read it. See section 3.2 of Document/ReSTIR_DI_RIS.md.
 namespace Spark::Render::ReSTIRDIReservoirs
 {
     //! lightData, primitiveIndex, uvData, M.
     constexpr RHI::Format kSampleFormat = RHI::Format::R32G32B32A32_UINT;
-    //! targetPdf, weight, packedVisibility, hitT.
+    //! targetPdf, weight, packedSourcePdfAndVisibility, hitT.
     constexpr RHI::Format kWeightsFormat = RHI::Format::R32G32B32A32_UINT;
 
     //! The frame's final reservoir: the sample it selected, and that sample's weights.

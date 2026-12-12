@@ -3,9 +3,9 @@
 // so the initial sampling pass and every consumer pack and unpack identically.
 //
 // Sample plane,  R32G32B32A32_UINT: lightData, primitiveIndex, uvData, M
-// Weights plane, R32G32B32A32_UINT: targetPdf, weight, packedVisibility, hitT
+// Weights plane, R32G32B32A32_UINT: targetPdf, weight, packedSourcePdfAndVisibility, hitT
 //
-// An empty reservoir has every word zero, so lightData != 0 is the only validity test.
+// lightData != 0 means a sample reference is present. A zero-contribution estimate can carry M.
 #ifndef SPARK_LIB_RESTIRDI_RESERVOIR_HLSLI
 #define SPARK_LIB_RESTIRDI_RESERVOIR_HLSLI
 
@@ -16,8 +16,7 @@ static const uint kReSTIRDIReservoirLightValidBit = 0x80000000u;
 static const uint kReSTIRDIReservoirFoundByBrdfBit = 0x40000000u;
 static const uint kReSTIRDIReservoirLightSlotMask = 0x3fffffffu;
 static const uint kReSTIRDIReservoirMaxCoordinate = 0xffffu;
-//! Bit 0 of packedVisibility: the sample was visible from the pixel that shaded it. The other
-//! bits are reserved for per-channel transmittance and for the reuse age and screen offset.
+//! Visibility is bit 0. Bits 31:1 carry the source PDF without its sign bit.
 static const uint kReSTIRDIReservoirVisibleBit = 0x1u;
 
 struct ReSTIRDIReservoir
@@ -29,16 +28,17 @@ struct ReSTIRDIReservoir
     // Two 16-bit UNORM coordinates: mesh barycentric weights 1 and 2, or rect and
     // directional cone coordinates in [0, 1). Delta lights store zero.
     uint uvData;
-    // Candidates this reservoir averages over. The initial RIS writes 1.
+    // Number of initial RIS estimates represented, including zero-contribution estimates.
     uint M;
-    // Unoccluded target score of the selected sample at the pixel that generated it.
-    // Not a reuse weight: temporal and spatial merging re-evaluate the target at the
-    // destination pixel instead of using this stored value.
+    // Target score in light sample coordinates: unoccluded contribution luminance / sourcePdf.
     float targetPdf;
-    // Final contribution multiplier: weightSum / (M * targetPdf).
+    // Normalized weight in the same measure as targetPdf.
     float weight;
-    // Visibility of the sample from the pixel that shaded it, bit 0. Zero until shading runs.
-    uint packedVisibility;
+    // The initial sample's PDF before its coordinates were quantized. A zero PDF denotes a
+    // record that already stores solid-angle values, including records from before conversion.
+    float sourcePdf;
+    // Visibility from the pixel that shaded the sample. Zero until shading runs.
+    uint visibility;
     // World-space distance to the selected light when visible, to the nearest occluder when
     // not: the distance guide RELAX consumes. Reused together with the visibility.
     float hitT;
@@ -66,7 +66,17 @@ bool IsReSTIRDIReservoirFoundByBrdf(ReSTIRDIReservoir reservoir)
 
 bool IsReSTIRDIReservoirVisible(ReSTIRDIReservoir reservoir)
 {
-    return (reservoir.packedVisibility & kReSTIRDIReservoirVisibleBit) != 0u;
+    return reservoir.visibility != 0u;
+}
+
+float GetReSTIRDIReservoirSolidAngleTarget(ReSTIRDIReservoir reservoir)
+{
+    return reservoir.sourcePdf > 0.0 ? reservoir.targetPdf * reservoir.sourcePdf : reservoir.targetPdf;
+}
+
+float GetReSTIRDIReservoirSolidAngleWeight(ReSTIRDIReservoir reservoir)
+{
+    return reservoir.sourcePdf > 0.0 ? reservoir.weight / reservoir.sourcePdf : reservoir.weight;
 }
 
 // The unoccluded luminance estimate of the selected sample: the score reuse stages use
@@ -99,14 +109,13 @@ LightSampleLocation MakeReSTIRDIReservoirLocation(ReSTIRDIReservoir reservoir)
     return location;
 }
 
-// The sampling result as a record. `targetPdf` is the unoccluded target of the selected
-// sample and `weight` is the final multiplier SampleReSTIRDI returns. A sample that cannot be
-// stored (no light slot, or a zero target or weight) yields an empty reservoir, which shades
-// as nothing. Visibility and the hit distance are left for the shading pass to fill in.
+// A source can contribute to M even when it has no selected sample. The shading pass fills in
+// visibility and hit distance for records with a selected sample.
 ReSTIRDIReservoir MakeReSTIRDIReservoir(LightSampleLocation location, float targetPdf,
-    float weight, bool foundByBrdf, uint M = 1u)
+    float weight, float sourcePdf, bool foundByBrdf, uint M)
 {
     ReSTIRDIReservoir reservoir = EmptyReSTIRDIReservoir();
+    reservoir.M = M;
     if (location.LightSlotId == INVALID_LIGHT_SLOT || !(targetPdf > 0.0) || !(weight > 0.0))
     {
         return reservoir;
@@ -115,9 +124,9 @@ ReSTIRDIReservoir MakeReSTIRDIReservoir(LightSampleLocation location, float targ
         | (foundByBrdf ? kReSTIRDIReservoirFoundByBrdfBit : 0u);
     reservoir.primitiveIndex = location.PrimitiveIndex;
     reservoir.uvData = PackLightSampleCoordinates(location.Coordinates);
-    reservoir.M = M;
     reservoir.targetPdf = targetPdf;
     reservoir.weight = weight;
+    reservoir.sourcePdf = sourcePdf;
     return reservoir;
 }
 
@@ -130,7 +139,8 @@ ReSTIRDIReservoir UnpackReSTIRDIReservoir(uint4 sampleWords, uint4 weightsWords)
     reservoir.M = sampleWords.w;
     reservoir.targetPdf = asfloat(weightsWords.x);
     reservoir.weight = asfloat(weightsWords.y);
-    reservoir.packedVisibility = weightsWords.z;
+    reservoir.sourcePdf = asfloat(weightsWords.z >> 1u);
+    reservoir.visibility = weightsWords.z & kReSTIRDIReservoirVisibleBit;
     reservoir.hitT = asfloat(weightsWords.w);
     return reservoir;
 }
@@ -142,8 +152,10 @@ uint4 PackReSTIRDIReservoirSample(ReSTIRDIReservoir reservoir)
 
 uint4 PackReSTIRDIReservoirWeights(ReSTIRDIReservoir reservoir)
 {
+    const uint packedSourcePdfAndVisibility = (asuint(reservoir.sourcePdf) << 1u)
+        | (reservoir.visibility & kReSTIRDIReservoirVisibleBit);
     return uint4(asuint(reservoir.targetPdf), asuint(reservoir.weight),
-        reservoir.packedVisibility, asuint(reservoir.hitT));
+        packedSourcePdfAndVisibility, asuint(reservoir.hitT));
 }
 
 void StoreReSTIRDIReservoir(RWTexture2D<uint4> samplePlane, RWTexture2D<uint4> weightsPlane,
