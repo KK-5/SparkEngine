@@ -74,6 +74,22 @@ ReSTIRDIReservoir MakeReservoirFromSelected(WeightedDirectLightSample selected)
         selected.FoundByBrdf, 1.0);
 }
 
+// Reconstruct the same light coordinates at the destination receiver, including moving lights.
+float EvaluateReservoirTarget(DirectLightingSurface surface, ReSTIRDIReservoir reservoir,
+    LightData data, SamplerState materialSampler, out LightSample light)
+{
+    if (!ReconstructLightSample(MakeDirectLightingSamplingContext(surface.Geometry.WorldPosition),
+            MakeReSTIRDIReservoirLocation(reservoir), data, materialSampler, light)
+        || !(light.Pdf > 0.0) || !isfinite(light.Pdf))
+    {
+        return 0.0;
+    }
+    BRDFResult brdf;
+    const float target = EvaluateDirectLightTarget(surface, light, !any(surface.ShadowOriginOffset != 0.0), brdf);
+    const float q = target / light.Pdf;
+    return q > 0.0 && isfinite(q) ? q : 0.0;
+}
+
 // Test visibility and shade at the same quantized light coordinates.
 bool ReconstructReservoirLight(DirectLightingSurface surface, ReSTIRDIReservoir reservoir,
     SamplerState materialSampler, out LightSample light)

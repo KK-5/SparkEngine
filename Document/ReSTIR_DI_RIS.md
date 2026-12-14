@@ -319,7 +319,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 #### 3.2 逐像素蓄水池的存储方案
 
-逐像素蓄水池存进**两张按像素对齐的图像**，每个像素一条 32 字节的逻辑记录。当前由初始采样写入 `Initial`，时域 Pass 写入 `Final`，`DirectLightingPass` 按同一像素坐标读回并着色，再把可见性和命中距离写回。评分和权重的换算见 [3.3.1](#331-统一蓄水池字段)。
+逐像素蓄水池存进**两张按像素对齐的图像**，每个像素一条 32 字节的逻辑记录。当前由初始采样写入 `Initial`，时域 Pass 写入 `Temporal`，空间 Pass 写入 `Final`，`DirectLightingPass` 按同一像素坐标读回并着色，再把可见性和命中距离写回。评分和权重的换算见 [3.3.1](#331-统一蓄水池字段)。
 
 | 资源 | 格式 | 字段 |
 | --- | --- | --- |
@@ -354,8 +354,8 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 | 阶段 | 写入 | 读取 |
 | --- | --- | --- |
-| 当前 | 初始采样写 `ReservoirInitial`，时域 Pass 写 `ReservoirFinal` 和 `TemporalSamplePositions` | 时域读当帧 `Initial` 和上一帧 `Final`，最终着色读当帧 `Final` 并写回可见性与距离 |
-| 接入空间 | 时域 Pass 写 `ReservoirTemporal`，空间 Pass 写 `ReservoirFinal` | 空间读当帧 `Temporal`，着色和梯度读当帧 `Final` |
+| 初始与时域 | 初始采样写 `ReservoirInitial`，时域 Pass 写 `ReservoirTemporal` 和 `TemporalSamplePositions` | 时域读当帧 `Initial` 和上一帧 `Final` |
+| 空间与着色 | 空间 Pass 写 `ReservoirFinal`，最终着色写回可见性与距离 | 空间读当帧 `Temporal`，着色和梯度读当帧 `Final` |
 | 接入梯度来源后 | 保持时域 Pass 的坐标输出 | 两条梯度链按 `TemporalSamplePositions` 读取上一帧 `Final` |
 
 每个蓄水池是 Sample 和 Weights 两张图；上一帧只对最终蓄水池声明读取。
@@ -428,7 +428,7 @@ $$
 
 ##### 3.3.2 接入时域 Pass 和历史查找
 
-在 `ReSTIRDISamplingPass` 和 `DirectLightingPass` 之间注册 `ReSTIRDITemporalPass`，使用 `Lighting/ReSTIRDITemporal.hlsl` 做逐像素计算。初始采样写 `ReservoirInitialSample/Weights`，时域 Pass 读取当帧 `Initial` 和通过 `ReadPreviousImage` 绑定的上一帧 `Final`，写出当帧 `ReservoirFinalSample/Weights`。同时输出按绝对像素索引的 `TemporalSamplePositions`，无匹配时写 `int2(-1, -1)`。首帧、分辨率变化、视图历史重置或历史资源不可用时，输出当帧初始记录。 [RenderSystem Pass 顺序](../Engine/Code/RunTime/Feature/Render/RenderSystem.cpp#L264-L275) · [历史图像绑定](../Engine/Code/RunTime/Feature/Render/RenderGraph/RenderGraphBuilder.cpp#L1425-L1473)
+在 `ReSTIRDISamplingPass` 和 `ReSTIRDISpatialPass` 之间注册 `ReSTIRDITemporalPass`，使用 `Lighting/ReSTIRDITemporal.hlsl` 做逐像素计算。初始采样写 `ReservoirInitialSample/Weights`，时域 Pass 读取当帧 `Initial` 和通过 `ReadPreviousImage` 绑定的上一帧 `Final`，写出当帧 `ReservoirTemporalSample/Weights`。同时输出按绝对像素索引的 `TemporalSamplePositions`，无匹配时写 `int2(-1, -1)`。首帧、分辨率变化、视图历史重置或历史资源不可用时，当帧初始记录直接进入 Boiling Filter。 [RenderSystem Pass 顺序](../Engine/Code/RunTime/Feature/Render/RenderSystem.cpp#L264-L275) · [历史图像绑定](../Engine/Code/RunTime/Feature/Render/RenderGraph/RenderGraphBuilder.cpp#L1425-L1473)
 
 1. 用前后帧抖动之差减去 `ResolvedVelocity.xy`，转换为像素位移。关闭置换时先加随机偏移。对位移取整后再加当前整数像素坐标，避免统一的半像素位移因绝对坐标舍入而合并相邻像素。用 `ResolvedVelocity.z` 预测上一帧线性深度，并检查运动向量、视图边界和历史资源。[历史查找](../Engine/Asset/Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli#L322-L400)
 2. 按 RTXDI 非棋盘格路径尝试重投影位置及其附近的随机候选，普通查找共最多 9 次，取第一个通过表面有效性、深度和法线检查的像素。按 Full Sample 的表面复杂度判断启用 permutation sampling，高细节表面关闭该置换。普通查找失败且启用了 fallback 时，再尝试上一帧同屏像素，并检查视图边界和表面有效性。记录匹配方式和实际历史像素，按该像素的深度及上一帧逆矩阵重建来源表面。 [RTXDI 查找顺序](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/TemporalResampling.hlsli#L50-L113) · [Full Sample 置换控制](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/DI/TemporalResampling.hlsl#L41-L49)
@@ -506,7 +506,7 @@ $$
 
 #### 3.4 后续实施顺序
 
-Boiling Filter 已接入时域 Pass，待编译和画面验证。下一步通过空间复用补充新露出区域的候选。镜面问题按表面类型拆开处理，最后把实际历史来源交给梯度链。普通墙面轻微转向时的噪声变化暂不引入新的历史长度或置换策略。
+Boiling Filter 和空间复用已接入，空间 Pass 待编译和画面验证。下一步确定 Disocclusion Boost 的历史长度阈值。
 
 | 顺序 | 工作项 | 主要改动 |
 | --- | --- | --- |
@@ -543,7 +543,9 @@ $$
 
 ##### 3.4.2 空间复用
 
-在时域与最终着色之间增加 `ReSTIRDISpatialPass`。时域改写当帧 `ReservoirTemporalSample/Weights`，空间 Pass 只读这对纹理，写独立的 `ReservoirFinalSample/Weights`，避免线程读到邻居刚更新的结果。最终着色和下一帧时域查找继续读 `Final`。
+在时域与最终着色之间增加 `ReSTIRDISpatialPass`。时域写入当帧 `ReservoirTemporalSample/Weights`，空间 Pass 只读这对纹理，写独立的 `ReservoirFinalSample/Weights`，避免线程读到邻居刚更新的结果。最终着色和下一帧时域查找继续读 `Final`。
+
+[空间 Shader](../Engine/Asset/Shaders/Lighting/ReSTIRDISpatial.hlsl) 每像素尝试 2 个邻居，半径 32 像素。按四象限分层，在 Shader 中直接计算带相位偏移的 R2 圆盘坐标，不额外绑定偏移表。[邻域序列参考](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Source/RtxdiUtils.cpp#L85-L113) 采用粗糙度相对差上限 0.5，镜面 F0 与漫反射颜色的亮度绝对差上限均为 0.25。[空间 Pass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/ReSTIRDISpatialPass.h) 默认开启 `kUseRayTracedBiasCorrection`，当帧 TLAS 可用时使用 `RAY_TRACED`，否则回退到 `BASIC`。
 
 1. **选择来源。** 中心像素先参与合并。按 SDK 的分层低差异邻域序列取样，默认半径 32 像素，按 3.4.3 确定尝试次数。过滤越界、无效表面以及深度、法线或材质不相似的邻居。SDK 默认相对深度阈值为 0.1，法线点积下限为 0.5。Full Sample 还比较粗糙度、镜面 F0 亮度和漫反射反照率亮度。
 2. **抽取代表。** 将每个接纳来源 $i$ 的样本 $Y_i$ 在中心表面 $c$ 重建，用 $q_c(Y_i)W_iM_i$ 调用 `UpdateWeightedReservoir`。记录获胜来源 $k$，缓存接纳掩码，保证两轮访问相同的邻居。仅携带计数的记录仍贡献 $M_i$。

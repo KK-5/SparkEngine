@@ -50,8 +50,8 @@ Texture2D<float4> g_PreviousShadowOriginOffset : register(t16, space2);
 RaytracingAccelerationStructure g_PreviousScene : register(t17, space2);
 SamplerState g_MaterialSampler : register(s0, space2);
 
-RWTexture2D<uint4> g_FinalSample             : register(u0, space2);
-RWTexture2D<uint4> g_FinalWeights            : register(u1, space2);
+RWTexture2D<uint4> g_TemporalSample          : register(u0, space2);
+RWTexture2D<uint4> g_TemporalWeights         : register(u1, space2);
 RWTexture2D<int2>  g_TemporalSamplePositions : register(u2, space2);
 RWTexture2D<uint>  g_TemporalWinner          : register(u3, space2);
 
@@ -79,22 +79,6 @@ ReSTIRDIReservoir LoadTemporalReservoir(TemporalSurfaceMatch match, out int2 gra
     return history;
 }
 
-// Reconstruct the same light coordinates at the destination receiver, including moving lights.
-float EvaluateTemporalTarget(DirectLightingSurface surface, ReSTIRDIReservoir reservoir,
-    LightData data, out LightSample light)
-{
-    if (!ReconstructLightSample(MakeDirectLightingSamplingContext(surface.Geometry.WorldPosition),
-            MakeReSTIRDIReservoirLocation(reservoir), data, g_MaterialSampler, light)
-        || !(light.Pdf > 0.0) || !isfinite(light.Pdf))
-    {
-        return 0.0;
-    }
-    BRDFResult brdf;
-    const float target = EvaluateDirectLightTarget(surface, light, !any(surface.ShadowOriginOffset != 0.0), brdf);
-    const float q = target / light.Pdf;
-    return q > 0.0 && isfinite(q) ? q : 0.0;
-}
-
 float EvaluatePreviousTarget(DirectLightingSurface previous, ReSTIRDIReservoir candidate,
     out float unoccludedQ)
 {
@@ -107,7 +91,7 @@ float EvaluatePreviousTarget(DirectLightingSurface previous, ReSTIRDIReservoir c
     }
 
     LightSample light;
-    const float q = EvaluateTemporalTarget(previous, candidate, data, light);
+    const float q = EvaluateReservoirTarget(previous, candidate, data, g_MaterialSampler, light);
     unoccludedQ = q;
     if (g_Scope.useRayTracedCorrection != 0u && q > 0.0)
     {
@@ -194,8 +178,8 @@ ReSTIRDIReservoir CombineTemporalReservoirs(DirectLightingSurface current, Direc
     if (IsValidReSTIRDIReservoir(history))
     {
         LightSample light;
-        const float q = EvaluateTemporalTarget(current, history,
-            GetLight(GetReSTIRDIReservoirLightSlot(history)), light);
+        const float q = EvaluateReservoirTarget(current, history,
+            GetLight(GetReSTIRDIReservoirLightSlot(history)), g_MaterialSampler, light);
         const float historyWeight = TemporalCandidateWeight(previous, history, q,
             currentM, historyM, true, historyFactor);
         selectedPrevious = UpdateWeightedReservoir(weightSum, historyWeight, randomSample);
@@ -357,7 +341,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint groupIndex : SV_G
         return;
     }
 
-    StoreReSTIRDIReservoir(g_FinalSample, g_FinalWeights, pixel, result);
+    StoreReSTIRDIReservoir(g_TemporalSample, g_TemporalWeights, pixel, result);
     g_TemporalSamplePositions[pixel] = gradientPixel;
     [branch]
     if (g_Scope.recordWinner != 0u)

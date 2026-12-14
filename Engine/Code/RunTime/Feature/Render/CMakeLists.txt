@@ -12,6 +12,7 @@ set(SOURCES
     Feature/Lighting/DirectLightingPass.cpp
     Feature/Lighting/ReSTIRDISamplingPass.cpp
     Feature/Lighting/ReSTIRDITemporalPass.cpp
+    Feature/Lighting/ReSTIRDISpatialPass.cpp
     Feature/Lighting/LightHistoryGradientPass.cpp
     Feature/Lighting/RTXDIGradientPass.cpp
     Feature/Lighting/LightWeightTreePass.cpp

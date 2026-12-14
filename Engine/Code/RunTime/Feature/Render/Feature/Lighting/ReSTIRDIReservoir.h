@@ -23,6 +23,8 @@ namespace Spark::Render::ReSTIRDIReservoirs
 
     inline const RHI::AttachmentId InitialSample("ReservoirInitialSample");
     inline const RHI::AttachmentId InitialWeights("ReservoirInitialWeights");
+    inline const RHI::AttachmentId TemporalSample("ReservoirTemporalSample");
+    inline const RHI::AttachmentId TemporalWeights("ReservoirTemporalWeights");
     inline const RHI::AttachmentId TemporalSamplePositions("TemporalSamplePositions");
     inline const RHI::AttachmentId TemporalWinner("ReSTIRDITemporalWinner");
     inline const RHI::AttachmentId FinalSample("ReservoirFinalSample");

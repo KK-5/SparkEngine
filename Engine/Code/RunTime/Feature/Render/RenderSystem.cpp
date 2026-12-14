@@ -40,6 +40,7 @@
 #include <Feature/Lighting/DirectLightingPass.h>
 #include <Feature/Lighting/ReSTIRDISamplingPass.h>
 #include <Feature/Lighting/ReSTIRDITemporalPass.h>
+#include <Feature/Lighting/ReSTIRDISpatialPass.h>
 #include <Feature/Lighting/LightHistoryGradientPass.h>
 #include <Feature/Lighting/RTXDIGradientPass.h>
 #include <Feature/Lighting/ReGIRBuildPass.h>
@@ -267,11 +268,11 @@ namespace Spark::Render
         // Opaque lighting is direct-only, 1 spp. NRD prepares the signals before
         // composition. Shadow maps above remain available
         // to forward translucency; opaque visibility uses the TLAS instead.
-        // Sampling writes one reservoir record per pixel and the shading pass reads it back,
-        // so the two can be replaced independently by temporal and spatial reuse.
+        // Only the final spatial reservoir is shaded and retained for the next frame.
         ReGIRBuildPass::SetUp(passContext);
         ReSTIRDISamplingPass::SetUp(passContext);
         ReSTIRDITemporalPass::SetUp(passContext);
+        ReSTIRDISpatialPass::SetUp(passContext);
         DirectLightingPass::SetUp(passContext);
         LightHistoryGradientPass::SetUp(passContext);
         RTXDIGradientPass::SetUp(passContext);

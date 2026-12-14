@@ -45,11 +45,10 @@ namespace Spark::Render
                     return;
                 }
 
-                // Previous-frame readers require a current declaration even on a history reset.
                 const auto width = static_cast<uint32_t>(size.x);
                 const auto height = static_cast<uint32_t>(size.y);
-                pass.CreateImage(Reservoirs::FinalSample, Reservoirs::SampleDescriptor(width, height));
-                pass.CreateImage(Reservoirs::FinalWeights, Reservoirs::WeightsDescriptor(width, height));
+                pass.CreateImage(Reservoirs::TemporalSample, Reservoirs::SampleDescriptor(width, height));
+                pass.CreateImage(Reservoirs::TemporalWeights, Reservoirs::WeightsDescriptor(width, height));
                 pass.CreateImage(Reservoirs::TemporalSamplePositions,
                     Reservoirs::MakeDescriptor(width, height, RHI::Format::R16G16_SINT));
 
@@ -133,8 +132,8 @@ namespace Spark::Render
                 scope.ReadPreviousImage(RHI::AttachmentId("GBufferShadowOriginOffset"))
                     .Bind(RHI::InputName("g_PreviousShadowOriginOffset")).BindValid(RHI::InputName("previousShadowOriginOffsetValid"));
 
-                scope.WriteImage(Reservoirs::FinalSample).Bind(RHI::InputName("g_FinalSample"));
-                scope.WriteImage(Reservoirs::FinalWeights).Bind(RHI::InputName("g_FinalWeights"));
+                scope.WriteImage(Reservoirs::TemporalSample).Bind(RHI::InputName("g_TemporalSample"));
+                scope.WriteImage(Reservoirs::TemporalWeights).Bind(RHI::InputName("g_TemporalWeights"));
                 scope.WriteImage(Reservoirs::TemporalSamplePositions).Bind(RHI::InputName("g_TemporalSamplePositions"));
                 if (recordWinner)
                 {
