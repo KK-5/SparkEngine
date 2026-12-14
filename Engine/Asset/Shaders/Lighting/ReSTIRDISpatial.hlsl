@@ -25,7 +25,10 @@ SamplerState g_MaterialSampler : register(s0, space2);
 RWTexture2D<uint4> g_FinalSample  : register(u0, space2);
 RWTexture2D<uint4> g_FinalWeights : register(u1, space2);
 
+// The boost count sizes the arrays. Keep regular <= boost <= 32 (accepted mask).
 static const uint kSpatialSamples = 2u;
+static const uint kDisocclusionBoostSamples = 8u;
+static const float kTargetHistoryLength = 20.0;
 static const float kSpatialRadius = 32.0;
 
 // Interleave four phase-shifted R2 sequences, one per quadrant. Generate offsets
@@ -102,19 +105,22 @@ ReSTIRDIReservoir ResampleSpatialPixel(ViewData view, int2 pixel, int2 minPx, in
     // A valid surface can have M=0 after boiling rejection and still receive a neighbor.
     const DirectLightingSurface receiver = SpatialSurface(view, pixel, center);
     const ReSTIRDIReservoir initial = LoadReSTIRDIReservoir(g_TemporalSample, g_TemporalWeights, pixel);
+    // Decide before spatial reuse adds any neighbor counts to M.
+    const uint sampleCount = initial.M < kTargetHistoryLength
+        ? kDisocclusionBoostSamples : kSpatialSamples;
     ReSTIRDIReservoir winner = initial;
     float totalM = initial.M;
     float weightSum = initial.targetPdf * initial.weight * initial.M;
-    uint winnerIndex = kSpatialSamples; // center
+    uint winnerIndex = sampleCount; // center
     uint accepted = 0u;
-    int2 positions[kSpatialSamples];
-    float counts[kSpatialSamples];
+    int2 positions[kDisocclusionBoostSamples];
+    float counts[kDisocclusionBoostSamples];
 
     const uint seed = MakeSobolBurleyPixelSeed(uint2(pixel - minPx), g_Scope.viewIndex)
         ^ SobolBurleyHash(view.frameNumber) ^ 0x9e3779b9u;
     const uint start = uint(MurmurHash3Random(seed, 0u) * 8192.0);
-    [unroll]
-    for (uint i = 0u; i < kSpatialSamples; ++i)
+    [loop]
+    for (uint i = 0u; i < sampleCount; ++i)
     {
         const int2 p = pixel + SpatialOffset(start + i);
         if (any(p < minPx) || any(p > maxPx) || all(p == pixel))
@@ -171,8 +177,8 @@ ReSTIRDIReservoir ResampleSpatialPixel(ViewData view, int2 pixel, int2 minPx, in
     const LightData data = GetLight(GetReSTIRDIReservoirLightSlot(winner));
     float selectedQ = winner.targetPdf;
     float mass = initial.M * winner.targetPdf;
-    [unroll]
-    for (uint j = 0u; j < kSpatialSamples; ++j)
+    [loop]
+    for (uint j = 0u; j < sampleCount; ++j)
     {
         if ((accepted & (1u << j)) != 0u)
         {
