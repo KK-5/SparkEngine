@@ -238,21 +238,12 @@ ReSTIRDIReservoir CombineTemporalReservoirs(DirectLightingSurface current, Direc
     return winner;
 }
 
-[numthreads(8, 8, 1)]
-void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
+ReSTIRDIReservoir ResampleTemporalPixel(ViewData view, int2 pixel, int2 minPx,
+    out int2 gradientPixel, out bool selectedPrevious)
 {
-    const ViewData view = GetView(g_Scope.viewIndex);
-    int2 minPx, maxPx;
-    TemporalViewPixelBounds(view, minPx, maxPx);
-    const int2 pixel = int2(dispatchThreadId.xy);
-    if (any(pixel < minPx) || any(pixel > maxPx))
-    {
-        return;
-    }
-
     ReSTIRDIReservoir result = LoadReSTIRDIReservoir(g_InitialSample, g_InitialWeights, pixel);
-    int2 gradientPixel = int2(-1, -1);
-    bool selectedPrevious = false;
+    gradientPixel = int2(-1, -1);
+    selectedPrevious = false;
     const bool historyReady = view.temporalHistoryValid != 0 && g_Scope.previousSampleValid != 0
         && g_Scope.previousWeightsValid != 0 && g_Scope.previousDepthValid != 0
         && g_Scope.previousNormalValid != 0 && g_Scope.previousSurfaceValid != 0
@@ -297,6 +288,75 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             }
         }
     }
+    return result;
+}
+
+// TODO: Benchmark a wave reduction against this two-stage 8x8 group reduction.
+groupshared float2 s_BoilingWeights[64];
+groupshared float2 s_BoilingColumns[8];
+
+bool IsBoilingOutlier(uint groupIndex, float weight)
+{
+    const float strength = 0.2;
+    const float thresholdScale = 10.0 / max(strength, 1e-6) - 9.0;
+
+    // Only positive normalized weights contribute to the sum and count.
+    s_BoilingWeights[groupIndex] = weight > 0.0 ? float2(weight, 1.0) : float2(0.0, 0.0);
+    GroupMemoryBarrierWithGroupSync();
+
+    if (groupIndex < 8u)
+    {
+        float2 column = 0.0;
+        [unroll]
+        for (uint row = 0u; row < 8u; ++row)
+        {
+            column += s_BoilingWeights[row * 8u + groupIndex];
+        }
+        s_BoilingColumns[groupIndex] = column;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    float2 total = 0.0;
+    [unroll]
+    for (uint i = 0u; i < 8u; ++i)
+    {
+        total += s_BoilingColumns[i];
+    }
+    if (total.y == 0.0)
+    {
+        return false;
+    }
+    return weight > (total.x / total.y) * thresholdScale;
+}
+
+[numthreads(8, 8, 1)]
+void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
+{
+    const ViewData view = GetView(g_Scope.viewIndex);
+    int2 minPx, maxPx;
+    TemporalViewPixelBounds(view, minPx, maxPx);
+    const int2 pixel = int2(dispatchThreadId.xy);
+    const bool inBounds = all(pixel >= minPx) && all(pixel <= maxPx);
+
+    ReSTIRDIReservoir result = EmptyReSTIRDIReservoir();
+    int2 gradientPixel = int2(-1, -1);
+    bool selectedPrevious = false;
+    if (inBounds)
+    {
+        result = ResampleTemporalPixel(view, pixel, minPx, gradientPixel, selectedPrevious);
+    }
+
+    // Out-of-view threads contribute zero and must reach both group barriers.
+    if (IsBoilingOutlier(groupIndex, result.weight))
+    {
+        // Discard M as well, but keep the matched pixel for gradients.
+        result = EmptyReSTIRDIReservoir();
+    }
+    if (!inBounds)
+    {
+        return;
+    }
+
     StoreReSTIRDIReservoir(g_FinalSample, g_FinalWeights, pixel, result);
     g_TemporalSamplePositions[pixel] = gradientPixel;
     [branch]
