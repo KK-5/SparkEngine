@@ -27,6 +27,8 @@ namespace Spark::Render
     //! current view after the graph runs. An invalid history uses the current view as a fallback.
     struct ViewHistory
     {
+        // Exact inverse used to shade this frame's raster samples, including jitter.
+        Math::Matrix4X4 m_jitteredInvViewProj = Math::Matrix4X4Const::IDENTITY;
         Math::Matrix4X4 m_worldToView = Math::Matrix4X4Const::IDENTITY;
         Math::Matrix4X4 m_viewToClip  = Math::Matrix4X4Const::IDENTITY;
         Math::Vector2   m_jitter {0.0f, 0.0f};

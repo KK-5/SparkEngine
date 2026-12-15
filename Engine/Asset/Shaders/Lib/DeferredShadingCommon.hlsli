@@ -8,6 +8,7 @@
 // Additional raster guides: GBufferGeometricNormal stores an encoded, view-facing
 // triangle normal; GBufferShadowOriginOffset stores a signed world-space displacement
 // in RGB (RGBA16F, alpha unused), consumed only by direct-light visibility queries.
+// GBufferWorldMotion (RGBA16F) stores current minus previous world position and validity.
 //
 // Nothing here is bound: the textures arrive as arguments, so the caller owns every register.
 #ifndef SPARK_LIB_DEFERRED_SHADING_COMMON_HLSLI

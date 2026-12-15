@@ -9,7 +9,7 @@
 //
 // Temporal resampling supplies the history pixel. The FP32 gradient target needs no FP16 scale.
 #include <Shaders/ViewBindings.hlsli>
-#include <Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli>
+#include <Shaders/Lib/Temporal/TemporalReprojection.hlsli>
 #include "DirectLightingCommon.hlsli"
 
 struct ScopeParameters
@@ -26,7 +26,7 @@ struct ScopeParameters
 #include <Shaders/ScopeBindings.hlsli>
 
 Texture2D<float>             g_Depth                      : register(t0, space2);
-Texture2D<float4>            g_Velocity                   : register(t1, space2);
+Texture2D<float4>            g_WorldMotion                : register(t1, space2);
 Texture2D<float>             g_PreviousDepth              : register(t2, space2);
 Texture2D<float4>            g_GBufferNormal              : register(t3, space2);
 Texture2D<float4>            g_GBufferSurface             : register(t4, space2);
@@ -54,13 +54,18 @@ SamplerState                 g_MaterialSampler            : register(s0, space2)
 // xy: difference between the reference and the re-shaded luminance, zw: the brighter one.
 RWTexture2D<float4> g_Gradient : register(u0, space2);
 
-float3 PreviousWorldFromViewZ(ViewData view, float2 previousViewUV, float previousViewZ)
+float3 LoadSurfaceWorldPosition(ViewData view, int2 pixel, float deviceZ, bool previousFrame)
 {
-    const float4 params = view.prevInvDeviceZToViewZ;
-    const float deviceZ = params.z > 0.5
-        ? params.x + params.y / previousViewZ
-        : params.x * previousViewZ + params.y;
-    return PreviousViewUVToWorld(view, previousViewUV, deviceZ);
+    // Reproduce the raster reconstruction used when the reference luminance was written.
+    const float4 position = float4(float2(pixel) + 0.5, deviceZ, 1.0);
+    return SvPositionToWorld(view, position, previousFrame ? view.prevJitteredInvViewProj : view.invViewProj);
+}
+
+bool LoadSurfaceWorldMotion(int2 pixel, out float3 worldMotion)
+{
+    const float4 motion = g_WorldMotion.Load(int3(pixel, 0));
+    worldMotion = motion.xyz;
+    return motion.w > 0.5 && all(isfinite(worldMotion));
 }
 
 GBufferData LoadSurface(bool previousFrame, int2 pixel)
@@ -95,12 +100,11 @@ struct ProbeCoordinates
     int2 PreviousPixel;
     float CurrentDeviceZ;
     float PreviousDeviceZ;
-    float2 PreviousViewUV;
-    float PreviousViewZ;
+    float3 WorldMotion;
 };
 
 // The temporal match addresses cached records. Its search offset must not enter world motion.
-bool FindProbeCoordinates(ViewData view, int2 minPx, int2 maxPx, int2 pixel, out ProbeCoordinates probe)
+bool FindProbeCoordinates(int2 minPx, int2 maxPx, int2 pixel, out ProbeCoordinates probe)
 {
     probe = (ProbeCoordinates)0;
     const int2 previousPixel = g_TemporalSamplePositions.Load(int3(pixel, 0));
@@ -109,34 +113,22 @@ bool FindProbeCoordinates(ViewData view, int2 minPx, int2 maxPx, int2 pixel, out
         return false;
     }
 
-    const TemporalSurface surface = LoadTemporalSurface(g_Depth, g_Velocity, pixel);
-    if (!(surface.DeviceZ > 0.0 && surface.DeviceZ <= 1.0)
-        || !IsTemporalSurfaceMotionValid(surface))
+    if (!LoadSurfaceWorldMotion(pixel, probe.WorldMotion))
     {
         return false;
     }
 
-    const float2 rasterUV = TemporalBufferPixelToViewUV(view, float2(pixel) + 0.5);
-    const float2 previousRasterUV = ReprojectTemporalDepthUV(view, rasterUV, surface.Velocity.xy);
-    const float previousViewZ = TemporalExpectedPreviousViewZ(view, surface, 0.0);
-    if (!all(isfinite(previousRasterUV)) || !isfinite(previousViewZ) || previousViewZ <= 0.0)
-    {
-        return false;
-    }
-
+    const float currentDeviceZ = g_Depth.Load(int3(pixel, 0));
     const float previousDeviceZ = g_PreviousDepth.Load(int3(previousPixel, 0));
-    if (!(previousDeviceZ > 0.0 && previousDeviceZ <= 1.0))
+    if (!(currentDeviceZ > 0.0 && currentDeviceZ <= 1.0 && previousDeviceZ > 0.0 && previousDeviceZ <= 1.0))
     {
         return false;
     }
 
     probe.CurrentPixel = pixel;
     probe.PreviousPixel = previousPixel;
-    probe.CurrentDeviceZ = surface.DeviceZ;
+    probe.CurrentDeviceZ = currentDeviceZ;
     probe.PreviousDeviceZ = previousDeviceZ;
-    // The integer pixel addresses cached records. World motion uses the continuous point.
-    probe.PreviousViewUV = previousRasterUV - TemporalNDCToUVDelta(view.temporalAAJitter.zw);
-    probe.PreviousViewZ = previousViewZ;
     return true;
 }
 
@@ -246,7 +238,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
                 continue;
             }
             ProbeCoordinates probe;
-            if (!FindProbeCoordinates(view, minPx, maxPx, pixel, probe))
+            if (!FindProbeCoordinates(minPx, maxPx, pixel, probe))
             {
                 continue;
             }
@@ -293,22 +285,11 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         }
         else
         {
-            // RTXDI's surface choice, using its own frame's G-buffer with the position moved to
-            // the other frame: worldMotion forward when the reference is the previous frame,
-            // prevWorldPos backwards when it is the current one.
-            const float3 currentWorldPosition = SvPositionToWorld(
-                view, float4(float2(selected.CurrentPixel) + 0.5, selected.CurrentDeviceZ, 1.0));
-            const float3 previousWorldPosition = PreviousWorldFromViewZ(
-                view, selected.PreviousViewUV, selected.PreviousViewZ);
-
-            float3 referenceWorldPosition = currentWorldPosition;
-            float3 otherWorldPosition = previousWorldPosition;
-            if (usePrevSample)
-            {
-                referenceWorldPosition = PreviousSurfaceWorldPosition(
-                    view, selected.PreviousPixel, selected.PreviousDeviceZ);
-                otherWorldPosition = referenceWorldPosition + (currentWorldPosition - previousWorldPosition);
-            }
+            const float referenceDepth = usePrevSample ? selected.PreviousDeviceZ : selected.CurrentDeviceZ;
+            const float3 referenceWorldPosition = LoadSurfaceWorldPosition(
+                view, selectedFramePixel, referenceDepth, usePrevSample);
+            const float3 otherWorldPosition = referenceWorldPosition
+                + (usePrevSample ? selected.WorldMotion : -selected.WorldMotion);
 
             if (all(isfinite(referenceWorldPosition)) && all(isfinite(otherWorldPosition)))
             {

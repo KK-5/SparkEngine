@@ -93,6 +93,7 @@ namespace Spark::Render
             data.m_temporalHistoryValid = previous.m_valid ? 1u : 0u;
             data.m_prevInvViewProj = Math::Inverse(prevViewProjection);
             data.m_prevInvView = Math::Inverse(previous.m_worldToView);
+            data.m_prevJitteredInvViewProj = previous.m_valid ? previous.m_jitteredInvViewProj : data.m_invViewProj;
             return data;
         }
 
@@ -191,7 +192,12 @@ namespace Spark::Render
             [&](RHI::RHIHandle entity, const View& view, ViewHistory& history)
         {
             history = CurrentHistory(view, time);
-            history.m_valid = rhiCtx.Has<ViewIndex>(entity) && !rhiCtx.Has<ViewInactiveTag>(entity);
+            const auto* index = rhiCtx.TryGet<ViewIndex>(entity);
+            history.m_valid = index != nullptr && !rhiCtx.Has<ViewInactiveTag>(entity);
+            if (history.m_valid)
+            {
+                history.m_jitteredInvViewProj = m_views[index->m_index].m_invViewProj;
+            }
         });
     }
 

@@ -142,7 +142,7 @@ namespace Spark::Render
                 scope.ReadPreviousImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
                     .Bind(RHI::InputName("g_PreviousDepth"))
                     .BindValid(RHI::InputName("previousDepthValid"));
-                scope.ReadImage(RHI::AttachmentId("ResolvedVelocity")).Bind(RHI::InputName("g_Velocity"));
+                scope.ReadImage(RHI::AttachmentId("GBufferWorldMotion")).Bind(RHI::InputName("g_WorldMotion"));
                 for (const auto& texture : { "GBufferNormal", "GBufferSurface", "GBufferBaseColor",
                          "GBufferGeometricNormal", "GBufferShadowOriginOffset" })
                 {

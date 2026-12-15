@@ -44,10 +44,13 @@ namespace Spark::Render
         uint32_t        m_temporalHistoryValid = 0;
         Math::Matrix4X4 m_prevInvViewProj = Math::Matrix4X4Const::IDENTITY;
         Math::Matrix4X4 m_prevInvView     = Math::Matrix4X4Const::IDENTITY;
+        Math::Matrix4X4 m_prevJitteredInvViewProj = Math::Matrix4X4Const::IDENTITY;
     };
 
-    static_assert(sizeof(ViewData) == 800,
-        "ViewData must stay 800 bytes to match ViewData.hlsli.");
+    static_assert(sizeof(ViewData) == 864,
+        "ViewData must stay 864 bytes to match ViewData.hlsli.");
+    static_assert(offsetof(ViewData, m_prevJitteredInvViewProj) == 800,
+        "The previous raster inverse must match ViewData.hlsli.");
     static_assert(offsetof(ViewData, m_prevView) == 384,
         "The previous view matrix must match ViewData.hlsli.");
     static_assert(offsetof(ViewData, m_prevInvDeviceZToViewZ) == 624,

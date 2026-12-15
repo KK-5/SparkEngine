@@ -3,7 +3,7 @@
 #ifndef SPARK_VIEW_DATA_HLSLI
 #define SPARK_VIEW_DATA_HLSLI
 
-// 800 bytes.
+// 864 bytes.
 struct ViewData
 {
     float4x4 viewProjection;            // world -> clip, jittered: what rasterizes
@@ -38,6 +38,7 @@ struct ViewData
     uint     temporalHistoryValid;     // 0 on reset, missing/nonconsecutive view history or incompatible layout/projection
     float4x4 prevInvViewProj;           // previous unjittered clip -> world
     float4x4 prevInvView;               // previous view -> world
+    float4x4 prevJitteredInvViewProj;   // exact invViewProj used by the previous raster pass
 };
 
 #endif // SPARK_VIEW_DATA_HLSLI

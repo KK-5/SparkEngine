@@ -611,8 +611,12 @@ SparkEngine 当前对 GGX 求值采用 [0.045 的感知粗糙度下限](../Engin
 [RTXDIGradientPass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/RTXDIGradientPass.cpp) 读取[时域 Pass](../Engine/Asset/Shaders/Lighting/ReSTIRDITemporal.hlsl) 当帧写出的 `TemporalSamplePositions`。`LightHistoryGradientPass` 仍独立重投影。
 
 1. [梯度 Shader](../Engine/Asset/Shaders/Lighting/RTXDIGradient.hlsl) 遍历探针区域时，按当前像素读取上一帧的绝对像素坐标。跳过无效或越界的配对，不再按运动向量另选历史像素或重复做深度包络验证。整块没有有效配对或历史资源不可用时写零梯度。
-2. 选中探针后保留这对坐标。历史亮度、蓄水池、深度和材质都使用匹配坐标。连续重投影仅用于重建世界空间运动，避免将置换和邻域搜索偏移计入运动。
+2. 选中探针后保留这对坐标。历史亮度、蓄水池、深度和材质都使用匹配坐标。参考位置用对应帧的像素中心、DeviceZ 和带抖动的逆 VP 重建。[ViewBindingSystem](../Engine/Code/RunTime/Feature/Render/Binding/View/ViewBindingSystem.cpp) 保存上一帧实际上传的 `invViewProj`，供梯度复测沿用原始着色的坐标变换。
 3. 坐标记录的是时域查找结果。即使当前代表后来获胜，或空间阶段换成另一盏灯，也保留原配对。同屏 fallback 不提供梯度来源。
 4. 跨帧复测先用 `IsReSTIRDILightMappingValid` 检查灯光映射。映射失败时另一帧贡献为零。映射成功后使用另一帧的 TLAS 重新测试可见性，原帧的 BRDF 命中证明只对原接收点有效。Full Sample 还检查来源的帧龄。当前引擎每帧完成最终可见性查询或沿用本帧证明，若以后允许跨帧复用可见性，需同步补齐帧龄与空间偏移判定。
+
+**接收点位移。** [GBuffer](../Engine/Asset/Shaders/GBuffer/GBuffer.hlsl) 在顶点阶段计算含材质偏移的当帧世界坐标减上一帧世界坐标，插值后写入第 8 个颜色附件 `GBufferWorldMotion`（RGBA16F，XYZ 为位移，W 为有效标志）。仅使用当帧纹理。历史无效、位移非有限或超出 FP16 范围时跳过配对。原有 `Velocity` 和 `ResolvedVelocity` 继续提供屏幕运动。
+
+梯度从当前像素读取位移。以上一帧为参考时加上位移，以当前帧为参考时减去位移。这样相机运动、投影抖动和时域搜索偏移都不会计入几何位移。邻域匹配时，上一帧参考点仍使用当前像素的位移近似其运动，物体运动边界需要额外验证。
 
 [RTXDI 来源坐标写入](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/TemporalResampling.hlsli#L118-L154) · [Full Sample 梯度读取](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/DenoisingPasses/ComputeGradients.hlsl#L43-L95)

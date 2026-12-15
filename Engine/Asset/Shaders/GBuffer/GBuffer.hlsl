@@ -27,6 +27,7 @@ struct VSOutput
     float4 ClipPosition     : CLIP_POSITION;        // unjittered
     float4 PrevClipPosition : PREV_CLIP_POSITION;   // last frame, unjittered
     float3 WorldPosition    : WORLD_POSITION;
+    precise float3 WorldMotion : WORLD_MOTION;
     float2 ViewDepths       : VIEW_DEPTHS; // current/previous viewZ of the same model-space point
     nointerpolation uint InstanceIndex : INSTANCE_INDEX;
     nointerpolation uint MotionHistoryValid : MOTION_HISTORY_VALID;
@@ -41,6 +42,7 @@ struct PSOutput
     float4 velocity   : SV_Target4;  // rg NDC motion, b viewZ delta, a validity; see Lib/Velocity.hlsli
     float4 geometricNormal : SV_Target5; // geometric, world-space, facing the camera
     float4 shadowOriginOffset : SV_Target6; // signed world-space displacement, alpha unused
+    float4 worldMotion : SV_Target7; // xyz: current minus previous, w: valid
 };
 
 VSOutput VSMain(VertexFactoryInput input)
@@ -53,7 +55,7 @@ VSOutput VSMain(VertexFactoryInput input)
 
     // The offset takes no time yet, so evaluating it at last frame's position is the whole
     // of last frame's offset.
-    float4 prevWorldPosition = VertexFactoryGetPreviousWorldPosition(input, intermediates);
+    precise float4 prevWorldPosition = VertexFactoryGetPreviousWorldPosition(input, intermediates);
     MaterialVertexParameters prevVertexParameters = GetMaterialVertexParameters(input, intermediates, prevWorldPosition.xyz);
     prevWorldPosition.xyz += GetMaterialWorldPositionOffset(prevVertexParameters);
 
@@ -65,6 +67,8 @@ VSOutput VSMain(VertexFactoryInput input)
     output.ClipPosition     = mul(view.viewProjectionNoAA, worldPosition);
     output.PrevClipPosition = mul(view.prevViewProjection, prevWorldPosition);
     output.WorldPosition = worldPosition.xyz;
+    // Interpolate the displacement of corresponding vertices, independent of the camera.
+    output.WorldMotion = worldPosition.xyz - prevWorldPosition.xyz;
     output.ViewDepths = float2(mul(view.view, worldPosition).z, mul(view.prevView, prevWorldPosition).z);
     output.InstanceIndex = input.InstanceIndex;
     output.MotionHistoryValid = intermediates.Instance.MotionHistoryValid & view.temporalHistoryValid;
@@ -130,6 +134,9 @@ PSOutput PSMain(VSOutput input, bool isFrontFace : SV_IsFrontFace, uint primitiv
     PSOutput output = EncodeGBuffer(parameters, inputs);
     output.velocity = CalcSurfaceVelocity(input.ClipPosition, input.PrevClipPosition,
         input.ViewDepths, input.MotionHistoryValid != 0u);
+    const bool validMotion = input.MotionHistoryValid != 0u && all(isfinite(input.WorldMotion))
+        && all(abs(input.WorldMotion) <= 65504.0);
+    output.worldMotion = validMotion ? float4(input.WorldMotion, 1.0) : float4(0.0, 0.0, 0.0, 0.0);
     const float3 eye = mul(GetView(g_Scope.viewIndex).invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
     const float3 Ng = ComputeGeometricNormal(ddx(input.WorldPosition), ddy(input.WorldPosition),
         parameters.WorldVertexNormal, eye - input.WorldPosition);

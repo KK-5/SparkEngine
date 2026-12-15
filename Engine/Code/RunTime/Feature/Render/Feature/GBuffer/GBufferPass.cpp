@@ -44,7 +44,7 @@ namespace Spark::Render
         // SceneDepth attachment DepthPrePass creates (D32_FLOAT). Lighting reconstructs
         // world position from SceneDepth, so no position target is written.
         RHI::RenderTargetLayout rt;
-        rt.m_colorAttachmentCount = 7;
+        rt.m_colorAttachmentCount = 8;
         // Layout and channel assignment: Shaders/Lib/DeferredShadingCommon.hlsli.
         rt.m_colorFormats[0]      = RHI::Format::R16G16B16A16_FLOAT;  // SceneColor (emissive)
         rt.m_colorFormats[1]      = RHI::Format::R10G10B10A2_UNORM;   // GBufferNormal
@@ -53,6 +53,7 @@ namespace Spark::Render
         rt.m_colorFormats[4]      = RHI::Format::R16G16B16A16_FLOAT;  // Velocity (NDC XY, viewZ delta, validity)
         rt.m_colorFormats[5]      = RHI::Format::R10G10B10A2_UNORM;   // GBufferGeometricNormal
         rt.m_colorFormats[6]      = RHI::Format::R16G16B16A16_FLOAT;  // GBufferShadowOriginOffset
+        rt.m_colorFormats[7]      = RHI::Format::R16G16B16A16_FLOAT;  // GBufferWorldMotion
         rt.m_depthStencilFormat   = RHI::Format::D32_FLOAT;
 
         RHI::InputStreamLayout input;
@@ -151,6 +152,8 @@ namespace Spark::Render
                 createColor("GBufferGeometricNormal", RHI::Format::R10G10B10A2_UNORM,
                     RHI::ClearValue::CreateVector4Float(0.5f, 0.5f, 1.f, 0.f));
                 createColor("GBufferShadowOriginOffset", RHI::Format::R16G16B16A16_FLOAT,
+                    RHI::ClearValue::CreateVector4Float(0.f, 0.f, 0.f, 0.f));
+                createColor("GBufferWorldMotion", RHI::Format::R16G16B16A16_FLOAT,
                     RHI::ClearValue::CreateVector4Float(0.f, 0.f, 0.f, 0.f));
 
                 // Read-only depth test against DepthPrePass's SceneDepth: Load the depth
