@@ -19,9 +19,6 @@ namespace Spark::Render
 {
     namespace
     {
-        //! Fraction of the previous far viewZ, the same convention as TAA's depth bias.
-        constexpr float kDepthRejectionBias = 0.001f;
-
         uint32_t ProbeCount(uint32_t pixelCount)
         {
             constexpr uint32_t factor = RTXDIGradientReference::kGradFactor;
@@ -131,6 +128,8 @@ namespace Spark::Render
                 scope.ReadPreviousImage(Signal::RestirLuminanceName())
                     .Bind(RHI::InputName("g_PreviousLuminance"))
                     .BindValid(RHI::InputName("previousLuminanceValid"));
+                scope.ReadImage(ReSTIRDIReservoirs::TemporalSamplePositions)
+                    .Bind(RHI::InputName("g_TemporalSamplePositions"));
                 scope.ReadImage(ReSTIRDIReservoirs::FinalSample).Bind(RHI::InputName("g_ReservoirSample"));
                 scope.ReadImage(ReSTIRDIReservoirs::FinalWeights).Bind(RHI::InputName("g_ReservoirWeights"));
                 scope.ReadPreviousImage(ReSTIRDIReservoirs::FinalSample)
@@ -166,7 +165,6 @@ namespace Spark::Render
                 scope.Constant(RHI::InputName("gradFactor"), Reference::kGradFactor);
                 scope.Constant(RHI::InputName("lightingReady"), (hasLights && hasMesh) ? 1u : 0u);
                 scope.Constant(RHI::InputName("previousSceneValid"), sceneReady ? 1u : 0u);
-                scope.Constant(RHI::InputName("depthRejectionBias"), kDepthRejectionBias);
                 scope.Dispatch(width, height);
                 scope.Close();
             })

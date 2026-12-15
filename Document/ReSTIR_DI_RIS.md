@@ -301,7 +301,7 @@ SparkEngine 的目标流程为 `ReGIR → 多来源初始 RIS → 时域复用 �
 
 1. **按来源采样、初始 MIS 和单样本直接光着色。** 在 `Lib/Sample` 的初始采样实现中定义各来源的候选数，起步采用 8 个局部灯、1 个方向光和 1 次 BRDF 采样。`Lighting/ReSTIRDISampling.hlsl` 使用已有的灯列表和 ReGIR 绑定调用该入口，并把结果写成逐像素记录。格内局部灯从 ReGIR 取样，格外沿用均匀回退，方向光从独立灯池取样。用现有 BRDF 射线命中重建接口生成灯样本。连续候选在立体角测度下做初始 MIS，ReGIR 候选使用槽的重采样权重，BRDF 命中侧按光源身份求局部灯源 PDF。各来源合并成一个初始 reservoir，由获胜样本计算漫反射、镜面反射和可见性。旧 GGX 直接光叠加随这次改动移除。环境光候选在接入可采样的环境辐亮度和对应分布后加入。 [RTXDI 初始 MIS 和合并](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli) · [RTXDI 光源 PDF 查询](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/RtxdiApplicationBridge/RAB_LightSampling.hlsli)
 2. **让逐像素 reservoir 成为 GPU 资源。** 保存可重建的样本引用 $Y$、归一化权重 $W$ 和复用计数 $M$。初始候选预算用于初始 MIS 和归一化。RTXDI 合并各来源并完成初始归一化后，将输出的复用计数 $M$ 设为 1。先验证写出 reservoir 再读回着色与上一阶段一致，并检查 RELAX 两个通道的 `HitDistance` 是否与获胜样本的可见性查询一致。 [RTXDI reservoir 接口](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/ShaderAPI.md#rtxdi_packeddireservoir) · [NRD 输入说明](https://github.com/NVIDIA-RTX/NRD#inputs)
-3. **时域复用已接入。** 已完成字段迁移、历史查找、蓄水池合并和偏差校正。两条梯度链仍需接入实际历史来源。见 [3.3 时域复用实施方案](#33-时域复用实施方案)。
+3. **时域复用已接入。** 已完成字段迁移、历史查找、蓄水池合并和偏差校正。`RTXDIGradientPass` 已接入实际历史来源。见 [3.3 时域复用实施方案](#33-时域复用实施方案)。
 4. **接空间复用。** 用已完成的时域输出作为邻居输入，对通过深度和法线检查的邻居样本重新评分并完成归一化。空间 Pass 产出最终 reservoir，供当帧着色和下一帧复用。 [RTXDI 空间复用](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/ShaderAPI.md#rtxdi_dispatialresampling)
 
 第一步在正式采样路径上验收。检查方向光、ReGIR 格内外、BRDF 命中发光网格以及无有效候选的像素。确认漫反射和镜面直接光来自同一个获胜样本，并检查低粗糙度表面的 RELAX 镜面 `HitDistance`。 [分阶段验证](#85-分阶段验证)
@@ -356,7 +356,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 | --- | --- | --- |
 | 初始与时域 | 初始采样写 `ReservoirInitial`，时域 Pass 写 `ReservoirTemporal` 和 `TemporalSamplePositions` | 时域读当帧 `Initial` 和上一帧 `Final` |
 | 空间与着色 | 空间 Pass 写 `ReservoirFinal`，最终着色写回可见性与距离 | 空间读当帧 `Temporal`，着色和梯度读当帧 `Final` |
-| 接入梯度来源后 | 保持时域 Pass 的坐标输出 | 两条梯度链按 `TemporalSamplePositions` 读取上一帧 `Final` |
+| RTXDI 梯度 | 时域 Pass 写出当帧坐标图 | `RTXDIGradientPass` 按 `TemporalSamplePositions` 读取上一帧 `Final` |
 
 每个蓄水池是 Sample 和 Weights 两张图；上一帧只对最终蓄水池声明读取。
 
@@ -385,8 +385,8 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 为了给上面的选点和口径一个可对照的基准，另有一条**完全独立**的 RTXDI 实现，不共享任何代码、不加分支、不改动蓄水池链：
 
 1. `DirectLightingPass` 多写一个 `R16G16_FLOAT` 输出（`RestirLuminance`），内容与 RTXDI 的 `u_RestirLuminance` 同义：着色样本的漫反射/镜面亮度，在 MRT 解调之前取。
-2. `RTXDIGradientPass`：每 5×5 像素一个探针（`RTXDI_GRAD_FACTOR`），比较当前帧与上一帧的**缓存亮度**选出较亮者作为参照帧，再沿用它的材质在另一帧的位置和场景里重新着色同一条样本；灯索引跨帧映射失败（灯出现/消失）按全亮度梯度处理；最后做 `f16tof32(f32tof16(...))` 往返。
-3. `RTXDIGradientFilterPass`：4 遍 3×3 三角核 A-trous，步长 `1 << passIndex`，两张图 ping-pong。
+2. `RTXDIGradientPass` 每 3×3 像素选择一个探针（`kGradFactor = 3`）。在有效配对中选取两帧缓存亮度最高的样本，沿用参考帧材质在另一帧复测。跨帧灯光映射失败时使用完整参考亮度作为梯度。比较前用 `f16tof32(f32tof16(...))` 对齐缓存精度。
+3. `RTXDIGradientFilterPass`：2 遍 3×3 三角核 A-trous，步长 `1 << passIndex`，两张图 ping-pong。
 4. `RTXDIConfidencePass`：照 `ConfidencePass.hlsl`——`zw += darknessBias`、`saturate(1 − G/R)`、`^sensitivity`，再把置信度在 `power = 0.25` 的非线性空间里按 `blendFactor` 与上一帧混合。
 5. `NRDInput` 通过 `useReferenceConfidence` 常量二选一：为真时转发参考链的结果（`Confidence` 调试视图显示的就是它），否则仍用蓄水池链自己算的那份。
 
@@ -394,11 +394,11 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 | 项目 | RTXDI | 这里 |
 | --- | --- | --- |
-| 上一帧像素 | 时域 Pass 写的 `TemporalSamplePositions` | 当前由梯度 Pass 重投影，计划在 [3.4.6](#346-梯度历史来源) 改为读取已有的坐标图 |
+| 上一帧像素 | 时域 Pass 写的 `TemporalSamplePositions` | 读取同名坐标图，见 [3.4.6](#346-梯度历史来源) |
 | 亮度权重 | `CalcLuminance`（系数未能从源码确认） | `LuminanceRec709` |
 | 梯度存储 | `min(gradient * GRAD_STORAGE_SCALE, GRAD_MAX_VALUE)` | 不缩放不钳制（目标图是 FP32） |
 | 亮度缓存 | 可见性复用的像素（`age > 0`）写 0 | 不清零，因为没有可见性复用 |
-| 滤波遍数 | 样本里的遍数未确认 | 4 |
+| 滤波遍数 | 样本里的遍数未确认 | 2 |
 | 着色 | `ShadeSurfaceWithLightSample` + 多态灯 | 本引擎的 `ReconstructLightSample` + `EvaluateRayTracingBRDF` |
 
 `Gradient` 和 `Confidence` 视图都跟随 [RTXDIGradientPass.h](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/RTXDIGradientPass.h) 里的 `RTXDIGradientReference::kUseReferenceConfidence`。`Gradient` 显示所选链滤波后、转换置信度前的相对亮度变化，`Confidence` 显示 `1 − RELAX 输入的置信度`。两张图都用红色表示漫反射、绿色表示镜面。
@@ -515,7 +515,7 @@ Boiling Filter 和空间复用已接入，空间 Pass 待编译和画面验证�
 | 3 | [Disocclusion Boost](#343-disocclusion-boost) | 为历史不足的像素增加空间候选 |
 | 4 | [法线方差与粗糙度修正](#344-法线方差与粗糙度修正) | 减少高频法线导致的镜面闪烁，控制置换 |
 | 5 | [Delta 镜面反射](#345-delta-镜面反射) | 将理想镜面项交给独立反射路径 |
-| 6 | [梯度历史来源](#346-梯度历史来源) | 两条梯度链读取时域查找实际命中的像素 |
+| 6 | [梯度历史来源](#346-梯度历史来源) | `RTXDIGradientPass` 已读取时域查找实际命中的像素 |
 
 **参数依据。** 以下列出 SDK 默认值与 Full Sample 质量预设供对照。SparkEngine 当前时域设置见 3.3 节。[SDK 默认值](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Source/ReSTIRDI.cpp#L47-L80) · [Full Sample 质量预设](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Source/UserInterface.cpp#L137-L205)
 
@@ -608,10 +608,11 @@ SparkEngine 当前对 GGX 求值采用 [0.045 的感知粗糙度下限](../Engin
 
 ##### 3.4.6 梯度历史来源
 
-[时域 Pass](../Engine/Asset/Shaders/Lighting/ReSTIRDITemporal.hlsl) 已写出 `TemporalSamplePositions`。两条梯度链目前自行重投影，可能读到不同于实际历史查找结果的像素。
+[RTXDIGradientPass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/RTXDIGradientPass.cpp) 读取[时域 Pass](../Engine/Asset/Shaders/Lighting/ReSTIRDITemporal.hlsl) 当帧写出的 `TemporalSamplePositions`。`LightHistoryGradientPass` 仍独立重投影。
 
-1. 在 [LightHistoryGradientPass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp) 和 [RTXDIGradientPass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/RTXDIGradientPass.cpp) 中绑定当帧的坐标图。探针遍历时按候选像素读取其对应的绝对历史坐标，选中探针后保留这对坐标。
-2. 普通匹配且具有有效来源时，用该坐标读取历史蓄水池、亮度及对应表面。无效坐标、越界或历史资源缺失时跳过该配对。同屏 fallback 仍可参与时域合并，但不提供梯度来源。保留连续运动向量用于需要的几何重建。
-3. 坐标记录的是时域查找结果。即使当前代表后来获胜，或空间阶段换成另一盏灯，也保留原配对。Full Sample 还检查来源的帧龄。当前引擎每帧完成最终可见性查询或沿用本帧证明，若以后允许跨帧复用可见性，需同步补齐帧龄与空间偏移判定。
+1. [梯度 Shader](../Engine/Asset/Shaders/Lighting/RTXDIGradient.hlsl) 遍历探针区域时，按当前像素读取上一帧的绝对像素坐标。跳过无效或越界的配对，不再按运动向量另选历史像素或重复做深度包络验证。整块没有有效配对或历史资源不可用时写零梯度。
+2. 选中探针后保留这对坐标。历史亮度、蓄水池、深度和材质都使用匹配坐标。连续重投影仅用于重建世界空间运动，避免将置换和邻域搜索偏移计入运动。
+3. 坐标记录的是时域查找结果。即使当前代表后来获胜，或空间阶段换成另一盏灯，也保留原配对。同屏 fallback 不提供梯度来源。
+4. 跨帧复测先用 `IsReSTIRDILightMappingValid` 检查灯光映射。映射失败时另一帧贡献为零。映射成功后使用另一帧的 TLAS 重新测试可见性，原帧的 BRDF 命中证明只对原接收点有效。Full Sample 还检查来源的帧龄。当前引擎每帧完成最终可见性查询或沿用本帧证明，若以后允许跨帧复用可见性，需同步补齐帧龄与空间偏移判定。
 
 [RTXDI 来源坐标写入](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/TemporalResampling.hlsli#L118-L154) · [Full Sample 梯度读取](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/DenoisingPasses/ComputeGradients.hlsl#L43-L95)

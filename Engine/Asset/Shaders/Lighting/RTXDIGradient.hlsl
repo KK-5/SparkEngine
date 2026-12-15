@@ -7,9 +7,7 @@
 //     that frame as the reference;
 //   * map the sample to the other frame, re-shade it there, and report the difference.
 //
-// Deliberate substitutions for this renderer, each marked where it applies: the previous pixel
-// comes from reprojection instead of RTXDI's temporal resampling output, and the gradient is
-// stored without RTXDI's FP16 storage scale because the target image is FP32.
+// Temporal resampling supplies the history pixel. The FP32 gradient target needs no FP16 scale.
 #include <Shaders/ViewBindings.hlsli>
 #include <Shaders/Lib/Temporal/TemporalHistoryValidation.hlsli>
 #include "DirectLightingCommon.hlsli"
@@ -24,7 +22,6 @@ struct ScopeParameters
     uint  previousMaterialValid;
     uint  previousSceneValid;
     uint  lightingReady;
-    float depthRejectionBias;
 };
 #include <Shaders/ScopeBindings.hlsli>
 
@@ -51,6 +48,7 @@ Texture2D<uint4>             g_ReservoirSample            : register(t17, space2
 Texture2D<uint4>             g_ReservoirWeights           : register(t18, space2);
 Texture2D<uint4>             g_PreviousReservoirSample    : register(t19, space2);
 Texture2D<uint4>             g_PreviousReservoirWeights   : register(t20, space2);
+Texture2D<int2>              g_TemporalSamplePositions    : register(t21, space2);
 SamplerState                 g_MaterialSampler            : register(s0, space2);
 
 // xy: difference between the reference and the re-shaded luminance, zw: the brighter one.
@@ -101,39 +99,33 @@ struct ProbeCoordinates
     float PreviousViewZ;
 };
 
-// Spark uses motion reprojection in place of RTXDI's temporal resampling output.
+// The temporal match addresses cached records. Its search offset must not enter world motion.
 bool FindProbeCoordinates(ViewData view, int2 minPx, int2 maxPx, int2 pixel, out ProbeCoordinates probe)
 {
     probe = (ProbeCoordinates)0;
+    const int2 previousPixel = g_TemporalSamplePositions.Load(int3(pixel, 0));
+    if (any(previousPixel < minPx) || any(previousPixel > maxPx))
+    {
+        return false;
+    }
+
     const TemporalSurface surface = LoadTemporalSurface(g_Depth, g_Velocity, pixel);
     if (!(surface.DeviceZ > 0.0 && surface.DeviceZ <= 1.0)
-        || !IsTemporalMotionValid(surface.Velocity.xy) || !IsVelocityDepthValid(surface.Velocity))
+        || !IsTemporalSurfaceMotionValid(surface))
     {
         return false;
     }
 
     const float2 rasterUV = TemporalBufferPixelToViewUV(view, float2(pixel) + 0.5);
     const float2 previousRasterUV = ReprojectTemporalDepthUV(view, rasterUV, surface.Velocity.xy);
-    const float previousViewZ = ConvertFromDeviceZ(view, surface.DeviceZ) + surface.Velocity.z;
-    if (!IsTemporalViewUVValid(previousRasterUV) || !isfinite(previousViewZ) || previousViewZ <= 0.0)
+    const float previousViewZ = TemporalExpectedPreviousViewZ(view, surface, 0.0);
+    if (!all(isfinite(previousRasterUV)) || !isfinite(previousViewZ) || previousViewZ <= 0.0)
     {
         return false;
     }
 
-    const int2 previousPixel = minPx + int2(previousRasterUV * view.viewSizeAndInvSize.xy);
-    if (any(previousPixel > maxPx))
-    {
-        return false;
-    }
     const float previousDeviceZ = g_PreviousDepth.Load(int3(previousPixel, 0));
     if (!(previousDeviceZ > 0.0 && previousDeviceZ <= 1.0))
-    {
-        return false;
-    }
-
-    float edgeStrength;
-    if (!ValidateTemporalDepthEnvelope(view, minPx, maxPx, surface, previousRasterUV,
-            g_Scope.depthRejectionBias, g_Depth, g_Velocity, g_PreviousDepth, edgeStrength))
     {
         return false;
     }
@@ -156,9 +148,12 @@ bool FindProbeCoordinates(ViewData view, int2 minPx, int2 maxPx, int2 pixel, out
 // from the other one, exactly as RTXDI builds its surface: the G-buffer of the reference frame
 // with worldPos moved to the other frame.
 float2 ShadeSampleInOtherFrame(ViewData view, bool referencePrevious, int2 referencePixel,
-    float3 referenceWorldPosition, float3 otherWorldPosition, ReSTIRDIReservoir reservoir, LightData otherLight)
+    float3 referenceWorldPosition, float3 otherWorldPosition, ReSTIRDIReservoir reservoir)
 {
-    if (otherLight.type == LIGHT_TYPE_INVALID)
+    // A missing or incompatible light contributes zero in the other frame.
+    const uint slot = GetReSTIRDIReservoirLightSlot(reservoir);
+    const LightData otherLight = GetLightBySlot(slot, !referencePrevious);
+    if (!IsReSTIRDILightMappingValid(GetLightBySlot(slot, referencePrevious), otherLight, reservoir.primitiveIndex))
     {
         return 0.0;
     }
@@ -188,15 +183,15 @@ float2 ShadeSampleInOtherFrame(ViewData view, bool referencePrevious, int2 refer
     }
 
     const RayTracingLightingSettings settings = MakeDirectLightingSettings(otherWorldPosition);
-    const bool foundByBrdf = IsReSTIRDIReservoirFoundByBrdf(reservoir);
+    // A BRDF hit only proves visibility at the original receiver in the reference frame.
     bool visible;
     if (referencePrevious)
     {
-        visible = TestDirectLightVisibility(g_CurrentScene, surface, light, settings, foundByBrdf);
+        visible = TestDirectLightVisibility(g_CurrentScene, surface, light, settings, false);
     }
     else
     {
-        visible = TestDirectLightVisibility(g_PreviousScene, surface, light, settings, foundByBrdf);
+        visible = TestDirectLightVisibility(g_PreviousScene, surface, light, settings, false);
     }
     if (!visible)
     {
@@ -298,11 +293,6 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         }
         else
         {
-            // RTXDI maps the light index into the other frame. Slots are stable here, so an
-            // invalid record on the other side means the light appeared or disappeared, which
-            // RTXDI reports as a full-luminance gradient.
-            const LightSampleLocation location = MakeReSTIRDIReservoirLocation(reservoir);
-            const LightData otherLight = GetLightBySlot(location.LightSlotId, !usePrevSample);
             // RTXDI's surface choice, using its own frame's G-buffer with the position moved to
             // the other frame: worldMotion forward when the reference is the previous frame,
             // prevWorldPos backwards when it is the current one.
@@ -323,7 +313,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             if (all(isfinite(referenceWorldPosition)) && all(isfinite(otherWorldPosition)))
             {
                 float2 luminance = ShadeSampleInOtherFrame(view, usePrevSample, selectedFramePixel,
-                    referenceWorldPosition, otherWorldPosition, reservoir, otherLight);
+                    referenceWorldPosition, otherWorldPosition, reservoir);
                 // Match the FP16 rounding of the cached reference luminance before comparing.
                 luminance = f16tof32(f32tof16(luminance));
                 gradient.xy = abs(selectedLuminance - luminance);
