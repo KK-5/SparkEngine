@@ -7,65 +7,34 @@
 
 struct RayTracingLightingSettings
 {
-    float RayBias; // world-space origin offset and finite shadow endpoint exclusion
     float MaxDistance; // shadow rays to infinite lights
     uint InstanceMask; // must match the scene used by scattering continuations
 };
 
-RayDesc MakeDirectLightingReceiverRay(GeometrySurface surface, float3 direction,
-                                      RayTracingLightingSettings settings)
+RayTracingLightingSettings MakeDirectLightingSettings()
+{
+    RayTracingLightingSettings settings;
+    settings.MaxDistance = 1e30;
+    settings.InstanceMask = 0xFF;
+    return settings;
+}
+
+bool MakeVisibilityRay(float3 worldPosition, LightSample light, RayTracingLightingSettings settings,
+                       out RayDesc ray)
+{
+    ray = MakeVisibilityRay(worldPosition, light.Direction, light.IsInfinite ? settings.MaxDistance : light.Distance);
+    return light.CastShadow && ray.TMax > ray.TMin;
+}
+
+bool TraceSampledLightVisibility(RaytracingAccelerationStructure scene, float3 worldPosition,
+                                LightSample light, RayTracingLightingSettings settings)
 {
     RayDesc ray;
-    ray.Origin = surface.WorldPosition;
-    ray.Direction = direction;
-    ray.TMin = settings.RayBias;
-    ray.TMax = settings.MaxDistance;
-    return ray;
-}
-
-bool MakeSampledLightShadowRay(GeometrySurface surface, LightSample lightSample,
-                               RayTracingLightingSettings settings, float3 shadowOriginOffset, out RayDesc shadowRay)
-{
-    shadowRay = (RayDesc)0;
-    if (!lightSample.CastShadow)
-    {
-        return false;
-    }
-
-    // Preserve the receiver position used by sampling, PDFs and raw hit distance.
-    shadowRay.Origin = surface.WorldPosition + shadowOriginOffset
-                    + surface.WorldGeometricNormal * settings.RayBias;
-    shadowRay.TMin = 0.0;
-    if (lightSample.IsInfinite)
-    {
-        shadowRay.Direction = lightSample.Direction;
-        shadowRay.TMax = settings.MaxDistance;
-    }
-    else
-    {
-        // Re-aim after offsetting the origin and exclude the sampled endpoint,
-        // so the emitting surface does not count as its own occluder.
-        const float3 toLight = lightSample.Position - shadowRay.Origin;
-        const float distanceToLight = length(toLight);
-        if (distanceToLight <= settings.RayBias)
-        {
-            return false;
-        }
-        shadowRay.Direction = toLight / distanceToLight;
-        shadowRay.TMax = distanceToLight - settings.RayBias;
-    }
-    return true;
-}
-
-bool TraceSampledLightVisibility(GeometrySurface surface, LightSample lightSample,
-                                 RayTracingLightingSettings settings, float3 shadowOriginOffset)
-{
-    RayDesc shadowRay;
-    if (!MakeSampledLightShadowRay(surface, lightSample, settings, shadowOriginOffset, shadowRay))
+    if (!MakeVisibilityRay(worldPosition, light, settings, ray))
     {
         return true;
     }
-    return TraceOpaqueVisibility(shadowRay, settings.InstanceMask);
+    return TraceOpaqueVisibility(scene, ray, settings.InstanceMask);
 }
 
 LightSampleLocation MakeEmissiveLightSampleLocation(RayTracingHit hit, uint lightSlotId)

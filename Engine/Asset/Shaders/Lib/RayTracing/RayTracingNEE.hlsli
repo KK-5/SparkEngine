@@ -20,7 +20,7 @@ struct LightingSampleCounts
 DirectLightingSample EvaluateDirectLightingSample(GeometrySurface surface, RayTracingMaterial material,
     float3 V, LightSamplingContext context, StructuredBuffer<float> weightTree, uint leafBase,
     float4 randomSample, SamplerState materialSampler, RayTracingLightingSettings settings,
-    LightingSampleCounts sampleCounts, float3 shadowOriginOffset)
+    LightingSampleCounts sampleCounts)
 {
     DirectLightingSample result = (DirectLightingSample)0;
     if (sampleCounts.LightSampleCount == 0u)
@@ -33,10 +33,7 @@ DirectLightingSample EvaluateDirectLightingSample(GeometrySurface surface, RayTr
     {
         return result;
     }
-    // A corrected ray origin approximates the smooth vertex-normal surface. The
-    // original triangle's hemisphere must not reject it before tracing visibility.
-    // Uncorrected surfaces retain the geometric check, including reference paths.
-    if (!any(shadowOriginOffset != 0.0) && dot(surface.WorldGeometricNormal, lightSample.Direction) <= 0.0)
+    if (dot(surface.WorldGeometricNormal, lightSample.Direction) <= 0.0)
     {
         return result;
     }
@@ -46,7 +43,7 @@ DirectLightingSample EvaluateDirectLightingSample(GeometrySurface surface, RayTr
         return result;
     }
     result.HitDistance = lightSample.IsInfinite ? settings.MaxDistance : lightSample.Distance;
-    if (!TraceSampledLightVisibility(surface, lightSample, settings, shadowOriginOffset))
+    if (!TraceSampledLightVisibility(g_RayTracingScene, surface.WorldPosition, lightSample, settings))
     {
         return result;
     }
@@ -66,17 +63,6 @@ DirectLightingSample EvaluateDirectLightingSample(GeometrySurface surface, RayTr
     result.Diffuse = brdf.Diffuse * incident;
     result.Specular = brdf.Specular * incident;
     return result;
-}
-
-// Existing integrators keep their uncorrected visibility policy. Only callers
-// supplying a displacement opt into smooth-surface shadow-origin correction.
-DirectLightingSample EvaluateDirectLightingSample(GeometrySurface surface, RayTracingMaterial material,
-    float3 V, LightSamplingContext context, StructuredBuffer<float> weightTree, uint leafBase,
-    float4 randomSample, SamplerState materialSampler, RayTracingLightingSettings settings,
-    LightingSampleCounts sampleCounts)
-{
-    return EvaluateDirectLightingSample(surface, material, V, context, weightTree, leafBase, randomSample,
-        materialSampler, settings, sampleCounts, float3(0.0, 0.0, 0.0));
 }
 
 // Complete response for reference/path integrators.

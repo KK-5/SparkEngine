@@ -90,8 +90,9 @@ render pass 的共享读取还需指定 shader stage；compute pass 的 stage �
 
 解析矩形灯通过 `Lib/Sample/LightSampling.hlsli` 的 `SampleSelectedLight()` 选取灯面点。
 BRDF 候选射线查询场景中的最近三角形，并调用 `ReconstructEmissiveLightSample()` 重建发光网格样本。
-`MakeSampledLightShadowRay()` 为选中的灯面点构造遮挡射线。灯光采样和 PDF 求值使用原始接收点，
-阴影起点偏移用于遮挡查询。
+`MakeVisibilityRay()` 从原始接收点沿采样方向发射射线，固定使用 `TMin = 0.001`，
+有限光源的终点缩短 `0.002` 个世界单位。初始获胜样本（包括 BRDF 命中）按蓄水池量化后的坐标
+重建并测试可见性。每次遮挡查询只发射一条射线。
 
 ## 实时直接光
 

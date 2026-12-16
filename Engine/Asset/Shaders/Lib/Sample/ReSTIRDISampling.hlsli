@@ -24,7 +24,6 @@ struct DirectLightingSurface
     GeometrySurface Geometry;
     RayTracingMaterial Material;
     float3 ViewDirection;
-    float3 ShadowOriginOffset;
 };
 
 struct SobolSampleSequence
@@ -57,7 +56,7 @@ LightSamplingContext MakeDirectLightingSamplingContext(float3 worldPosition)
 bool SupportSampleDirectLightWithBrdf(LightSample light, RayTracingLightingSettings settings)
 {
     return light.Type == LIGHT_TYPE_EMISSIVE_MESH
-        && light.Distance >= settings.RayBias && light.Distance <= settings.MaxDistance;
+        && light.Distance >= kVisibilityRayBias && light.Distance <= settings.MaxDistance;
 }
 
 // Select the source before proposing any points on it. Outside ReGIR, triangle
@@ -91,11 +90,10 @@ float2 DirectLightBrdfMisWeights(LightSample light, float brdfPdf)
 }
 
 float EvaluateDirectLightTarget(DirectLightingSurface surface, LightSample candidate,
-    bool testGeometricNormal, out BRDFResult brdf)
+    out BRDFResult brdf)
 {
     brdf = (BRDFResult)0;
-    if (!any(candidate.Radiance > 0.0)
-        || (testGeometricNormal && dot(surface.Geometry.WorldGeometricNormal, candidate.Direction) <= 0.0))
+    if (!any(candidate.Radiance > 0.0))
     {
         return 0.0;
     }
@@ -105,7 +103,7 @@ float EvaluateDirectLightTarget(DirectLightingSurface surface, LightSample candi
 }
 
 void StreamRISCandidate(DirectLightingSurface surface, LightSample candidate,
-    float contributionScale, float randomSample, bool testGeometricNormal, bool foundByBrdf,
+    float contributionScale, float randomSample, bool foundByBrdf,
     inout float weightSum, inout WeightedDirectLightSample selected)
 {
     if (!(contributionScale > 0.0))
@@ -113,7 +111,7 @@ void StreamRISCandidate(DirectLightingSurface surface, LightSample candidate,
         return;
     }
     BRDFResult brdf;
-    const float target = EvaluateDirectLightTarget(surface, candidate, testGeometricNormal, brdf);
+    const float target = EvaluateDirectLightTarget(surface, candidate, brdf);
     const float weight = contributionScale * target;
     if (!(weight > 0.0) || !isfinite(weight))
     {
@@ -131,7 +129,7 @@ void StreamRISCandidate(DirectLightingSurface surface, LightSample candidate,
 
 // Light proposals compete with the single global BRDF technique.
 void StreamDirectLightCandidate(DirectLightingSurface surface, LightSample light,
-    float sourceScale, float lightRandom, bool competeWithBrdf, bool testGeometricNormal,
+    float sourceScale, float lightRandom, bool competeWithBrdf,
     inout float weightSum, inout WeightedDirectLightSample selected)
 {
     float misWeight = 1.0;
@@ -141,7 +139,7 @@ void StreamDirectLightCandidate(DirectLightingSurface surface, LightSample light
         misWeight = DirectLightBrdfMisWeights(light, brdfPdf).x;
     }
     StreamRISCandidate(surface, light, sourceScale * misWeight / light.Pdf, lightRandom,
-        testGeometricNormal, false, weightSum, selected);
+        false, weightSum, selected);
 }
 
 #if RESTIR_DI_ANALYTIC_BRDF_PER_LIGHT
@@ -149,7 +147,7 @@ void StreamDirectLightCandidate(DirectLightingSurface surface, LightSample light
 // balance denominator excludes the selection PMF. Either proposal can miss independently.
 void StreamReferenceAnalyticPair(DirectLightingSurface surface, LightSamplingContext context,
     LightSampleLocation location, AnalyticLightData data, float sourceScale, float lightRandom,
-    SobolSampleSequence sequence, uint attempt, bool testGeometricNormal,
+    SobolSampleSequence sequence, uint attempt,
     inout float weightSum, inout WeightedDirectLightSample selected)
 {
     LightSample light;
@@ -157,7 +155,7 @@ void StreamReferenceAnalyticPair(DirectLightingSurface surface, LightSamplingCon
     {
         const float brdfPdf = EvaluateRayTracingBRDFPdf(surface.Material, surface.ViewDirection, light.Direction);
         StreamRISCandidate(surface, light, sourceScale / (light.Pdf + brdfPdf), lightRandom,
-            testGeometricNormal, false, weightSum, selected);
+            false, weightSum, selected);
     }
 
     const float4 randomSample = SobolBurley4D(sequence.FrameNumber, kReGIRJitterDimension + 1u + attempt, sequence.Seed);
@@ -172,14 +170,14 @@ void StreamReferenceAnalyticPair(DirectLightingSurface surface, LightSamplingCon
         // Keep the conditional light PDF for reservoir reconstruction. Analytic
         // intersection does not bypass the winner's initial visibility test.
         StreamRISCandidate(surface, hit, sourceScale / (hit.Pdf + brdf.Pdf), randomSample.w,
-            testGeometricNormal, false, weightSum, selected);
+            false, weightSum, selected);
     }
 }
 #endif
 
 void StreamAnalyticLightCandidates(DirectLightingSurface surface, LightSamplingContext context,
     uint slot, AnalyticLightData data, float2 coordinates, float sourceScale, float lightRandom,
-    SobolSampleSequence sequence, uint attempt, bool testGeometricNormal,
+    SobolSampleSequence sequence, uint attempt,
     inout float weightSum, inout WeightedDirectLightSample selected)
 {
     LightSampleLocation location = (LightSampleLocation)0;
@@ -190,7 +188,7 @@ void StreamAnalyticLightCandidates(DirectLightingSurface surface, LightSamplingC
         || (data.type == LIGHT_TYPE_DIRECTIONAL && data.directionalConeHeight > kDeltaConeHeight))
     {
         StreamReferenceAnalyticPair(surface, context, location, data, sourceScale, lightRandom,
-            sequence, attempt, testGeometricNormal, weightSum, selected);
+            sequence, attempt, weightSum, selected);
         return;
     }
 #endif
@@ -198,12 +196,12 @@ void StreamAnalyticLightCandidates(DirectLightingSurface surface, LightSamplingC
     if (ReconstructAnalyticLightSample(context, location, data, light) && light.Pdf > 0.0)
     {
         StreamDirectLightCandidate(surface, light, sourceScale, lightRandom,
-            !light.IsDelta, testGeometricNormal, weightSum, selected);
+            !light.IsDelta, weightSum, selected);
     }
 }
 
 void StreamAnalyticBrdfHits(DirectLightingSurface surface, LightSamplingContext context,
-    BRDFSample brdf, uint seed, uint attempt, bool testGeometricNormal,
+    BRDFSample brdf, uint seed, uint attempt,
     inout float weightSum, inout WeightedDirectLightSample selected)
 {
     // Virtual lights do not occlude one another. Keep every hit, even when the
@@ -237,7 +235,7 @@ void StreamAnalyticBrdfHits(DirectLightingSurface surface, LightSamplingContext 
         const float misWeight = DirectLightBrdfMisWeights(light, brdf.Pdf).y;
         const float scale = misWeight / (float(kDirectBrdfSamples) * brdf.Pdf);
         StreamRISCandidate(surface, light, scale, MurmurHash3Random(seed, randomBase + i),
-            testGeometricNormal, false, weightSum, selected);
+            false, weightSum, selected);
     }
 }
 
@@ -248,7 +246,6 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
     WeightedDirectLightSample selected = (WeightedDirectLightSample)0;
     const LightSamplingContext context = MakeDirectLightingSamplingContext(surface.Geometry.WorldPosition);
     float weightSum = 0.0;
-    const bool testGeometricNormal = !any(surface.ShadowOriginOffset != 0.0);
 
     // Each technique averages over its own attempts, including misses. Apply
     // that denominator before streaming so the reservoir sums all techniques.
@@ -279,7 +276,7 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
             {
                 StreamAnalyticLightCandidates(surface, context, slot.lightSlotId, DecodeAnalyticLight(data),
                     randomSample.zw, slot.weight / float(kDirectLocalLightSamples), reservoirRandom,
-                    sequence, i, testGeometricNormal, weightSum, selected);
+                    sequence, i, weightSum, selected);
                 continue;
             }
 
@@ -304,7 +301,7 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
 
             StreamDirectLightCandidate(surface, light, sourceWeight / float(kDirectLocalLightSamples),
                 reservoirRandom, SupportSampleDirectLightWithBrdf(light, settings),
-                testGeometricNormal, weightSum, selected);
+                weightSum, selected);
         }
     }
 
@@ -321,7 +318,7 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
             const float reservoirRandom = SobolBurley1D(sequence.FrameNumber, dimension, sequence.Seed);
             StreamAnalyticLightCandidates(surface, context, slot, DecodeAnalyticLight(GetLight(slot)),
                 randomSample.zw, sourceScale, reservoirRandom, sequence, dimension,
-                testGeometricNormal, weightSum, selected);
+                weightSum, selected);
         }
     }
 
@@ -331,17 +328,16 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
         const uint dimension = kDirectLocalLightSamples + kDirectInfiniteLightSamples + i;
         const float3 randomSample = SobolBurley3D(sequence.FrameNumber, dimension, sequence.Seed);
         BRDFSample brdfSample;
-        if (!SampleRayTracingBRDF(surface.Material, surface.ViewDirection, randomSample, brdfSample)
-            || (testGeometricNormal && dot(surface.Geometry.WorldGeometricNormal, brdfSample.Direction) <= 0.0))
+        if (!SampleRayTracingBRDF(surface.Material, surface.ViewDirection, randomSample, brdfSample))
         {
             continue;
         }
 
 #if !RESTIR_DI_ANALYTIC_BRDF_PER_LIGHT
         StreamAnalyticBrdfHits(surface, context, brdfSample, sequence.Seed + sequence.FrameNumber,
-            i, testGeometricNormal, weightSum, selected);
+            i, weightSum, selected);
 #endif
-        const RayDesc ray = MakeDirectLightingReceiverRay(surface.Geometry, brdfSample.Direction, settings);
+        const RayDesc ray = MakeVisibilityRay(surface.Geometry.WorldPosition, brdfSample.Direction, settings.MaxDistance);
         RayTracingHit hit;
         if (!TraceClosestOpaqueTriangle(ray, settings.InstanceMask, hit))
         {
@@ -357,7 +353,7 @@ WeightedDirectLightSample SampleReSTIRDI(DirectLightingSurface surface, RayTraci
         const float scale = misWeight / (float(kDirectBrdfSamples) * brdfSample.Pdf);
         const float reservoirRandom = SobolBurley1D(sequence.FrameNumber, dimension, sequence.Seed);
         StreamRISCandidate(surface, light, scale, reservoirRandom,
-            testGeometricNormal, true, weightSum, selected);
+            true, weightSum, selected);
     }
 
     const float weight = selected.Target > 0.0 ? weightSum / selected.Target : 0.0;

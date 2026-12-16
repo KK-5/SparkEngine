@@ -31,24 +31,20 @@ Texture2D<float>             g_PreviousDepth              : register(t2, space2)
 Texture2D<float4>            g_GBufferNormal              : register(t3, space2);
 Texture2D<float4>            g_GBufferSurface             : register(t4, space2);
 Texture2D<float4>            g_GBufferBaseColor           : register(t5, space2);
-Texture2D<float4>            g_GBufferGeometricNormal     : register(t6, space2);
-Texture2D<float4>            g_GBufferShadowOriginOffset  : register(t7, space2);
-RaytracingAccelerationStructure g_PreviousScene          : register(t8, space2);
-Texture2D<float4>            g_PreviousGBufferNormal      : register(t9, space2);
-Texture2D<float4>            g_PreviousGBufferSurface     : register(t10, space2);
-Texture2D<float4>            g_PreviousGBufferBaseColor   : register(t11, space2);
-RaytracingAccelerationStructure g_CurrentScene           : register(t12, space2);
-Texture2D<float4>            g_PreviousGBufferGeometricNormal    : register(t13, space2);
-Texture2D<float4>            g_PreviousGBufferShadowOriginOffset : register(t14, space2);
+RaytracingAccelerationStructure g_PreviousScene          : register(t6, space2);
+Texture2D<float4>            g_PreviousGBufferNormal      : register(t7, space2);
+Texture2D<float4>            g_PreviousGBufferSurface     : register(t8, space2);
+Texture2D<float4>            g_PreviousGBufferBaseColor   : register(t9, space2);
+RaytracingAccelerationStructure g_CurrentScene           : register(t10, space2);
 // RTXDI: u_RestirLuminance and t_PrevRestirLuminance, the sampled lighting luminance written by
 // the shading pass. xy is diffuse, specular.
-Texture2D<float2>            g_Luminance                  : register(t15, space2);
-Texture2D<float2>            g_PreviousLuminance          : register(t16, space2);
-Texture2D<uint4>             g_ReservoirSample            : register(t17, space2);
-Texture2D<uint4>             g_ReservoirWeights           : register(t18, space2);
-Texture2D<uint4>             g_PreviousReservoirSample    : register(t19, space2);
-Texture2D<uint4>             g_PreviousReservoirWeights   : register(t20, space2);
-Texture2D<int2>              g_TemporalSamplePositions    : register(t21, space2);
+Texture2D<float2>            g_Luminance                  : register(t11, space2);
+Texture2D<float2>            g_PreviousLuminance          : register(t12, space2);
+Texture2D<uint4>             g_ReservoirSample            : register(t13, space2);
+Texture2D<uint4>             g_ReservoirWeights           : register(t14, space2);
+Texture2D<uint4>             g_PreviousReservoirSample    : register(t15, space2);
+Texture2D<uint4>             g_PreviousReservoirWeights   : register(t16, space2);
+Texture2D<int2>              g_TemporalSamplePositions    : register(t17, space2);
 SamplerState                 g_MaterialSampler            : register(s0, space2);
 
 // xy: difference between the reference and the re-shaded luminance, zw: the brighter one.
@@ -76,22 +72,6 @@ GBufferData LoadSurface(bool previousFrame, int2 pixel)
             g_PreviousGBufferBaseColor, pixel);
     }
     return DecodeGBufferData(g_GBufferNormal, g_GBufferSurface, g_GBufferBaseColor, pixel);
-}
-
-float3 LoadGeometricNormal(bool previousFrame, int2 pixel)
-{
-    const float4 sample = previousFrame
-        ? g_PreviousGBufferGeometricNormal.Load(int3(pixel, 0))
-        : g_GBufferGeometricNormal.Load(int3(pixel, 0));
-    return DecodeNormal(sample.xyz);
-}
-
-float3 LoadShadowOriginOffset(bool previousFrame, int2 pixel)
-{
-    const float4 sample = previousFrame
-        ? g_PreviousGBufferShadowOriginOffset.Load(int3(pixel, 0))
-        : g_GBufferShadowOriginOffset.Load(int3(pixel, 0));
-    return sample.xyz;
 }
 
 struct ProbeCoordinates
@@ -157,7 +137,6 @@ float2 ShadeSampleInOtherFrame(ViewData view, bool referencePrevious, int2 refer
 
     const float3 referenceEye = mul(referencePrevious ? view.prevInvView : view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
     DirectLightingSurface surface = MakeDirectLightingSurface(gbuffer, referenceWorldPosition,
-        LoadGeometricNormal(referencePrevious, referencePixel), LoadShadowOriginOffset(referencePrevious, referencePixel),
         referenceEye);
     surface.Geometry.WorldPosition = otherWorldPosition;
 
@@ -169,21 +148,16 @@ float2 ShadeSampleInOtherFrame(ViewData view, bool referencePrevious, int2 refer
     {
         return 0.0;
     }
-    if (!any(surface.ShadowOriginOffset != 0.0) && dot(surface.Geometry.WorldGeometricNormal, light.Direction) <= 0.0)
-    {
-        return 0.0;
-    }
-
-    const RayTracingLightingSettings settings = MakeDirectLightingSettings(otherWorldPosition);
+    const RayTracingLightingSettings settings = MakeDirectLightingSettings();
     // A BRDF hit only proves visibility at the original receiver in the reference frame.
     bool visible;
     if (referencePrevious)
     {
-        visible = TestDirectLightVisibility(g_CurrentScene, surface, light, settings, false);
+        visible = TraceSampledLightVisibility(g_CurrentScene, surface.Geometry.WorldPosition, light, settings);
     }
     else
     {
-        visible = TestDirectLightVisibility(g_PreviousScene, surface, light, settings, false);
+        visible = TraceSampledLightVisibility(g_PreviousScene, surface.Geometry.WorldPosition, light, settings);
     }
     if (!visible)
     {

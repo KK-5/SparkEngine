@@ -27,7 +27,7 @@ namespace Spark::Render
         constexpr bool kUseReferenceConfidence = true;
 
         //! Experiment: discard RELAX diffuse history above this filtered relative gradient. Zero disables it.
-        constexpr float kDiffuseConfidenceResetThreshold = 0.04f;
+        constexpr float kDiffuseConfidenceResetThreshold = 0.0f;
 
         inline const RHI::AttachmentId Gradient("RTXDIGradient");
         inline const RHI::AttachmentId GradientScratch("RTXDIGradientScratch");

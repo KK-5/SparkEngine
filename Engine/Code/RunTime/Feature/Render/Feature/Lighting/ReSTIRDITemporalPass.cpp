@@ -125,12 +125,6 @@ namespace Spark::Render
                 scope.ReadImage(RHI::AttachmentId("GBufferBaseColor")).Bind(RHI::InputName("g_BaseColor"));
                 scope.ReadPreviousImage(RHI::AttachmentId("GBufferBaseColor"))
                     .Bind(RHI::InputName("g_PreviousBaseColor")).BindValid(RHI::InputName("previousBaseColorValid"));
-                scope.ReadImage(RHI::AttachmentId("GBufferGeometricNormal")).Bind(RHI::InputName("g_GeometricNormal"));
-                scope.ReadPreviousImage(RHI::AttachmentId("GBufferGeometricNormal"))
-                    .Bind(RHI::InputName("g_PreviousGeometricNormal")).BindValid(RHI::InputName("previousGeometricNormalValid"));
-                scope.ReadImage(RHI::AttachmentId("GBufferShadowOriginOffset")).Bind(RHI::InputName("g_ShadowOriginOffset"));
-                scope.ReadPreviousImage(RHI::AttachmentId("GBufferShadowOriginOffset"))
-                    .Bind(RHI::InputName("g_PreviousShadowOriginOffset")).BindValid(RHI::InputName("previousShadowOriginOffsetValid"));
 
                 scope.WriteImage(Reservoirs::TemporalSample).Bind(RHI::InputName("g_TemporalSample"));
                 scope.WriteImage(Reservoirs::TemporalWeights).Bind(RHI::InputName("g_TemporalWeights"));

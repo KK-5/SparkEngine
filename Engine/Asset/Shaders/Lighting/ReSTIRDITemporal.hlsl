@@ -16,8 +16,6 @@ struct ScopeParameters
     uint previousNormalValid;
     uint previousSurfaceValid;
     uint previousBaseColorValid;
-    uint previousGeometricNormalValid;
-    uint previousShadowOriginOffsetValid;
     uint lightsReady;
     uint useRayTracedCorrection;
     uint recordWinner;
@@ -37,12 +35,8 @@ Texture2D<float4> g_PreviousSurface  : register(t9, space2);
 
 Texture2D<float4> g_Surface                    : register(t10, space2);
 Texture2D<float4> g_BaseColor                  : register(t11, space2);
-Texture2D<float4> g_GeometricNormal            : register(t12, space2);
-Texture2D<float4> g_ShadowOriginOffset         : register(t13, space2);
-Texture2D<float4> g_PreviousBaseColor          : register(t14, space2);
-Texture2D<float4> g_PreviousGeometricNormal    : register(t15, space2);
-Texture2D<float4> g_PreviousShadowOriginOffset : register(t16, space2);
-RaytracingAccelerationStructure g_PreviousScene : register(t17, space2);
+Texture2D<float4> g_PreviousBaseColor          : register(t12, space2);
+RaytracingAccelerationStructure g_PreviousScene : register(t13, space2);
 SamplerState g_MaterialSampler : register(s0, space2);
 
 RWTexture2D<uint4> g_TemporalSample          : register(u0, space2);
@@ -87,8 +81,8 @@ float EvaluatePreviousTarget(DirectLightingSurface previous, ReSTIRDIReservoir c
     const float q = EvaluateReservoirTarget(previous, candidate, data, g_MaterialSampler, light);
     if (g_Scope.useRayTracedCorrection != 0u && q > 0.0)
     {
-        const RayTracingLightingSettings settings = MakeDirectLightingSettings(previous.Geometry.WorldPosition);
-        if (!TestDirectLightVisibility(g_PreviousScene, previous, light, settings, false))
+        const RayTracingLightingSettings settings = MakeDirectLightingSettings();
+        if (!TraceSampledLightVisibility(g_PreviousScene, previous.Geometry.WorldPosition, light, settings))
         {
             return 0.0;
         }
@@ -187,8 +181,7 @@ ReSTIRDIReservoir ResampleTemporalPixel(ViewData view, int2 pixel, int2 minPx,
     const bool historyReady = view.temporalHistoryValid != 0 && g_Scope.previousSampleValid != 0
         && g_Scope.previousWeightsValid != 0 && g_Scope.previousDepthValid != 0
         && g_Scope.previousNormalValid != 0 && g_Scope.previousSurfaceValid != 0
-        && g_Scope.previousBaseColorValid != 0 && g_Scope.previousGeometricNormalValid != 0
-        && g_Scope.previousShadowOriginOffsetValid != 0;
+        && g_Scope.previousBaseColorValid != 0;
     if (historyReady && g_Scope.lightsReady != 0u && result.M > 0.0)
     {
         const TemporalSurface center = LoadTemporalSurface(g_Depth, g_Velocity, pixel);
@@ -212,15 +205,11 @@ ReSTIRDIReservoir ResampleTemporalPixel(ViewData view, int2 pixel, int2 minPx,
                 const DirectLightingSurface current = MakeDirectLightingSurface(
                     DecodeGBufferData(g_Normal, g_Surface, g_BaseColor, pixel),
                     SvPositionToWorld(view, float4(float2(pixel) + 0.5, center.DeviceZ, 1.0)),
-                    DecodeNormal(g_GeometricNormal.Load(int3(pixel, 0)).xyz),
-                    g_ShadowOriginOffset.Load(int3(pixel, 0)).xyz,
                     mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz);
                 const int2 p = match.Pixel;
                 const DirectLightingSurface previous = MakeDirectLightingSurface(
                     DecodeGBufferData(g_PreviousNormal, g_PreviousSurface, g_PreviousBaseColor, p),
                     PreviousSurfaceWorldPosition(view, p, g_PreviousDepth.Load(int3(p, 0))),
-                    DecodeNormal(g_PreviousGeometricNormal.Load(int3(p, 0)).xyz),
-                    g_PreviousShadowOriginOffset.Load(int3(p, 0)).xyz,
                     mul(view.prevInvView, float4(0.0, 0.0, 0.0, 1.0)).xyz);
                 // Keep the replacement draw independent of the history search offsets.
                 result = CombineTemporalReservoirs(current, previous, result, history,

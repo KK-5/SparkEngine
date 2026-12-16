@@ -143,8 +143,7 @@ namespace Spark::Render
                     .Bind(RHI::InputName("g_PreviousDepth"))
                     .BindValid(RHI::InputName("previousDepthValid"));
                 scope.ReadImage(RHI::AttachmentId("GBufferWorldMotion")).Bind(RHI::InputName("g_WorldMotion"));
-                for (const auto& texture : { "GBufferNormal", "GBufferSurface", "GBufferBaseColor",
-                         "GBufferGeometricNormal", "GBufferShadowOriginOffset" })
+                for (const auto& texture : { "GBufferNormal", "GBufferSurface", "GBufferBaseColor" })
                 {
                     const eastl::string input(eastl::string::CtorSprintf(), "g_%s", texture);
                     scope.ReadImage(RHI::AttachmentId(texture)).Bind(RHI::InputName(input.c_str()));
@@ -156,10 +155,6 @@ namespace Spark::Render
                     .Bind(RHI::InputName("g_PreviousGBufferSurface"));
                 scope.ReadPreviousImage(RHI::AttachmentId("GBufferBaseColor"))
                     .Bind(RHI::InputName("g_PreviousGBufferBaseColor"));
-                scope.ReadPreviousImage(RHI::AttachmentId("GBufferGeometricNormal"))
-                    .Bind(RHI::InputName("g_PreviousGBufferGeometricNormal"));
-                scope.ReadPreviousImage(RHI::AttachmentId("GBufferShadowOriginOffset"))
-                    .Bind(RHI::InputName("g_PreviousGBufferShadowOriginOffset"));
                 scope.WriteImage(Reference::Gradient).Bind(RHI::InputName("g_Gradient"));
                 scope.Constant(RHI::InputName("viewIndex"), viewIndex);
                 scope.Constant(RHI::InputName("gradFactor"), Reference::kGradFactor);

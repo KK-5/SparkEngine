@@ -18,8 +18,6 @@ Texture2D<float>  g_Depth              : register(t2, space2);
 Texture2D<float4> g_Normal             : register(t3, space2);
 Texture2D<float4> g_Surface            : register(t4, space2);
 Texture2D<float4> g_BaseColor          : register(t5, space2);
-Texture2D<float4> g_GeometricNormal    : register(t6, space2);
-Texture2D<float4> g_ShadowOriginOffset : register(t7, space2);
 SamplerState g_MaterialSampler : register(s0, space2);
 
 RWTexture2D<uint4> g_FinalSample  : register(u0, space2);
@@ -73,8 +71,6 @@ DirectLightingSurface SpatialSurface(ViewData view, int2 pixel, GBufferData gbuf
 {
     return MakeDirectLightingSurface(gbuffer,
         SvPositionToWorld(view, float4(float2(pixel) + 0.5, gbuffer.Depth, 1.0)),
-        DecodeNormal(g_GeometricNormal.Load(int3(pixel, 0)).xyz),
-        g_ShadowOriginOffset.Load(int3(pixel, 0)).xyz,
         mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz);
 }
 
@@ -85,8 +81,7 @@ float EvaluateSpatialSource(ViewData view, int2 pixel, ReSTIRDIReservoir winner,
     const float q = EvaluateReservoirTarget(surface, winner, data, g_MaterialSampler, light);
     if (g_Scope.useRayTracedCorrection != 0u && q > 0.0)
     {
-        if (!TestDirectLightVisibility(g_RayTracingScene, surface, light,
-                MakeDirectLightingSettings(surface.Geometry.WorldPosition), false))
+        if (!TraceSampledLightVisibility(g_RayTracingScene, surface.Geometry.WorldPosition, light, MakeDirectLightingSettings()))
         {
             return 0.0;
         }

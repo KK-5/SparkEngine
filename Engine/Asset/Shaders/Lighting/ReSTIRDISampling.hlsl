@@ -16,9 +16,7 @@ Texture2D         g_GBufferNormal             : register(t0, space2);
 Texture2D         g_GBufferSurface            : register(t1, space2);
 Texture2D         g_GBufferBaseColor          : register(t2, space2);
 Texture2D         g_Depth                     : register(t3, space2);
-Texture2D         g_GBufferGeometricNormal    : register(t4, space2);
-Texture2D<float4> g_GBufferShadowOriginOffset : register(t5, space2);
-StructuredBuffer<ReGIRLightSlot> g_ReGIRLightSlots : register(t6, space2);
+StructuredBuffer<ReGIRLightSlot> g_ReGIRLightSlots : register(t4, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
 
 RWTexture2D<uint4> g_ReservoirSample          : register(u0, space2);
@@ -47,10 +45,8 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         const float3 worldPosition = SvPositionToWorld(view,
             float4(float2(pixel) + 0.5, gbuffer.Depth, 1.0));
         const float3 eye = mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
-        const DirectLightingSurface surface = MakeDirectLightingSurface(gbuffer, worldPosition,
-            DecodeNormal(g_GBufferGeometricNormal.Load(int3(pixel, 0)).xyz),
-            g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz, eye);
-        const RayTracingLightingSettings settings = MakeDirectLightingSettings(worldPosition);
+        const DirectLightingSurface surface = MakeDirectLightingSurface(gbuffer, worldPosition, eye);
+        const RayTracingLightingSettings settings = MakeDirectLightingSettings();
 
         // The same pixel seed and Sobol sequence the single-pass version used, so a frame
         // that still runs both paths samples identical candidates.
@@ -63,15 +59,12 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         reservoir = MakeReservoirFromSelected(selected);
         if (IsValidReSTIRDIReservoir(reservoir))
         {
-            // The BRDF ray already hit this emitter at the current receiver.
-            bool visible = selected.FoundByBrdf;
-            if (!visible)
+            // Retest even BRDF hits at the quantized coordinates used by RTXDIGradient.
+            bool visible = false;
+            LightSample light;
+            if (ReconstructReservoirLight(surface, reservoir, g_MaterialSampler, light))
             {
-                LightSample light;
-                if (ReconstructReservoirLight(surface, reservoir, g_MaterialSampler, light))
-                {
-                    visible = TestDirectLightVisibility(g_RayTracingScene, surface, light, settings, false);
-                }
+                visible = TraceSampledLightVisibility(g_RayTracingScene, surface.Geometry.WorldPosition, light, settings);
             }
             if (visible)
             {

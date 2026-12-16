@@ -6,56 +6,17 @@
 #include <Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli>
 #include <Shaders/Lib/Sample/ReSTIRDIReservoir.hlsli>
 
-// `worldGeometricNormal` need not be normalized.
-DirectLightingSurface MakeDirectLightingSurface(GBufferData gbuffer, float3 worldPosition,
-    float3 worldGeometricNormal, float3 shadowOriginOffset, float3 eye)
+// Final shading only needs the receiver position, material and view direction.
+DirectLightingSurface MakeDirectLightingSurface(GBufferData gbuffer, float3 worldPosition, float3 eye)
 {
     DirectLightingSurface surface = (DirectLightingSurface)0;
     surface.Geometry.WorldPosition = worldPosition;
-    surface.Geometry.WorldGeometricNormal = normalize(worldGeometricNormal);
     surface.Material.WorldNormal = normalize(gbuffer.WorldNormal);
     surface.Material.Inputs.Roughness = gbuffer.Roughness;
     surface.Material.DiffuseColor = gbuffer.DiffuseColor;
     surface.Material.SpecularColor = gbuffer.SpecularColor;
     surface.ViewDirection = normalize(eye - worldPosition);
-    surface.ShadowOriginOffset = shadowOriginOffset;
     return surface;
-}
-
-// Ray bias from the receiver's world position, no distance limit, every layer.
-RayTracingLightingSettings MakeDirectLightingSettings(float3 worldPosition)
-{
-    RayTracingLightingSettings settings;
-    settings.RayBias = max(1e-4, max(abs(worldPosition.x), max(abs(worldPosition.y), abs(worldPosition.z))) * 2e-6);
-    settings.MaxDistance = 1e30;
-    settings.InstanceMask = 0xFF;
-    return settings;
-}
-
-bool TestDirectLightVisibility(RaytracingAccelerationStructure scene, DirectLightingSurface surface,
-    LightSample light, RayTracingLightingSettings settings, bool foundByBrdf)
-{
-    RayDesc shadowRay;
-    if (!foundByBrdf && MakeSampledLightShadowRay(surface.Geometry, light, settings, surface.ShadowOriginOffset, shadowRay))
-    {
-        if (!TraceOpaqueVisibility(scene, shadowRay, settings.InstanceMask))
-        {
-            return false;
-        }
-    }
-
-    // BRDF proposals found the emitter on this ray in the reference frame. In the other frame
-    // it needs a fresh test. Light proposals for mesh emitters use the same admissibility test.
-    if (SupportSampleDirectLightWithBrdf(light, settings))
-    {
-        RayDesc receiverRay = MakeDirectLightingReceiverRay(surface.Geometry, light.Direction, settings);
-        receiverRay.TMax = light.Distance - settings.RayBias;
-        if (receiverRay.TMax > receiverRay.TMin)
-        {
-            return TraceOpaqueVisibility(scene, receiverRay, settings.InstanceMask);
-        }
-    }
-    return true;
 }
 
 // The sampling result as a reservoir record. M is one: each source's candidate count is
@@ -85,7 +46,7 @@ float EvaluateReservoirTarget(DirectLightingSurface surface, ReSTIRDIReservoir r
         return 0.0;
     }
     BRDFResult brdf;
-    const float target = EvaluateDirectLightTarget(surface, light, !any(surface.ShadowOriginOffset != 0.0), brdf);
+    const float target = EvaluateDirectLightTarget(surface, light, brdf);
     const float q = target / light.Pdf;
     return q > 0.0 && isfinite(q) ? q : 0.0;
 }

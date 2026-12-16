@@ -425,7 +425,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 ##### 3.3.1 统一蓄水池字段
 
-沿用两张 `R32G32B32A32_UINT` 图像，写入的 `targetPdf` 和 `weight` 使用灯采样坐标的测度。记 $t_s(Y)$ 为样本在表面 $s$ 的未遮挡贡献亮度，$d_s(Y)$ 为 `LightSample.Pdf`。对扩展光源，$d_s$ 是给定该灯的立体角条件密度。delta 灯沿用离散质量 $1$。时域重算评分时沿用初始 RIS 的 BRDF、几何法线判定和发光求值，按下式定义目标评分。
+沿用两张 `R32G32B32A32_UINT` 图像，写入的 `targetPdf` 和 `weight` 使用灯采样坐标的测度。记 $t_s(Y)$ 为样本在表面 $s$ 的未遮挡贡献亮度，$d_s(Y)$ 为 `LightSample.Pdf`。对扩展光源，$d_s$ 是给定该灯的立体角条件密度。delta 灯沿用离散质量 $1$。时域重算评分时沿用初始 RIS 的 BRDF 和发光求值，按下式定义目标评分。
 
 $$
 q_s(Y)=\frac{t_s(Y)}{d_s(Y)}.
@@ -507,7 +507,7 @@ $$
 
 ##### 3.3.4 已接入的可见性筛选
 
-- **初始可见性始终开启。** [初始 RIS](../Engine/Asset/Shaders/Lighting/ReSTIRDISampling.hlsl#L61) 仅检查获胜代表。全局 BRDF 射线命中发光网格时直接通过，其他代表按量化坐标重建后做保守遮挡查询，发光网格还要检查原始接收射线。通过时写 `visibility=1`，失败时清空代表并保留 `M=1`。 [RTXDI 初始可见性筛选](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L593-L616) · [RTXDI 丢弃遮挡样本](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/Reservoir.hlsli#L71-L88)
+- **初始可见性始终开启。** [初始 RIS](../Engine/Asset/Shaders/Lighting/ReSTIRDISampling.hlsl#L61) 仅检查获胜代表。所有来源的代表都按量化坐标重建，包括 BRDF 命中的发光网格。需要检测遮挡时，`MakeVisibilityRay` 从原始接收点沿采样方向发出一条射线，起点和有限终点分别排除 0.001 和 0.002 个世界单位。通过时写 `visibility=1`，失败时清空代表并保留 `M=1`。 [RTXDI 初始可见性筛选](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L593-L616) · [RTXDI 丢弃遮挡样本](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/Reservoir.hlsli#L71-L88)
 - **上一帧可见性。** `RAY_TRACED` 在历史表面向历史灯样本查询，用已有的上一帧 TLAS 和保守的 opaque 查询。其结果参与历史侧归一化。按 SDK 默认关闭 `enableVisibilityShortcut`。 [SparkEngine 上一帧 TLAS 绑定](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp#L127-L153) · [Full Sample 时域可见性查询](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/RtxdiApplicationBridge/RAB_VisibilityTest.hlsli#L60-L69)
 - **最终着色。** 当前初始代表获胜时复用可见性，直接写灯距。历史代表获胜时清除 `FoundByBrdf`、`visibility` 和 `hitT`，由 `DirectLightingPass` 查询当前接收点的最近遮挡物，写回最终可见性及 RELAX 距离。 [SparkEngine BRDF 命中与阴影分支](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L15-L58) · [RELAX 距离写入](../Engine/Asset/Shaders/Lighting/DirectLighting.hlsl#L92-L110)
 
@@ -622,7 +622,7 @@ SparkEngine 当前对 GGX 求值采用 [0.045 的感知粗糙度下限](../Engin
 3. 坐标记录的是时域查找结果。即使当前代表后来获胜，或空间阶段换成另一盏灯，也保留原配对。同屏 fallback 不提供梯度来源。
 4. 跨帧复测先用 `IsReSTIRDILightMappingValid` 检查灯光映射。映射失败时另一帧贡献为零。映射成功后使用另一帧的 TLAS 重新测试可见性，原帧的 BRDF 命中证明只对原接收点有效。Full Sample 还检查来源的帧龄。当前引擎每帧完成最终可见性查询或沿用本帧证明，若以后允许跨帧复用可见性，需同步补齐帧龄与空间偏移判定。
 
-**接收点位移。** [GBuffer](../Engine/Asset/Shaders/GBuffer/GBuffer.hlsl) 在顶点阶段计算含材质偏移的当帧世界坐标减上一帧世界坐标，插值后写入第 8 个颜色附件 `GBufferWorldMotion`（RGBA16F，XYZ 为位移，W 为有效标志）。仅使用当帧纹理。历史无效、位移非有限或超出 FP16 范围时跳过配对。原有 `Velocity` 和 `ResolvedVelocity` 继续提供屏幕运动。
+**接收点位移。** [GBuffer](../Engine/Asset/Shaders/GBuffer/GBuffer.hlsl) 在顶点阶段计算含材质偏移的当帧世界坐标减上一帧世界坐标，插值后写入第 6 个颜色附件 `GBufferWorldMotion`（RGBA16F，XYZ 为位移，W 为有效标志）。仅使用当帧纹理。历史无效、位移非有限或超出 FP16 范围时跳过配对。原有 `Velocity` 和 `ResolvedVelocity` 继续提供屏幕运动。
 
 梯度从当前像素读取位移。以上一帧为参考时加上位移，以当前帧为参考时减去位移。这样相机运动、投影抖动和时域搜索偏移都不会计入几何位移。邻域匹配时，上一帧参考点仍使用当前像素的位移近似其运动，物体运动边界需要额外验证。
 

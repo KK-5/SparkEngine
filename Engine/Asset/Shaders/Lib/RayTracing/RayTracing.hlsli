@@ -4,6 +4,19 @@
 
 #include <Shaders/RayTracingSceneBindings.hlsli>
 
+// Keep the sampled direction and the receiver position identical across all visibility queries.
+static const float kVisibilityRayBias = 0.001;
+
+RayDesc MakeVisibilityRay(float3 worldPosition, float3 direction, float distanceToLight)
+{
+    RayDesc ray;
+    ray.Origin = worldPosition;
+    ray.Direction = direction;
+    ray.TMin = kVisibilityRayBias;
+    ray.TMax = max(ray.TMin, distanceToLight - 2.0 * kVisibilityRayBias);
+    return ray;
+}
+
 struct RayTracingHit
 {
     uint InstanceIndex;     // CommittedInstanceID, NOT CommittedInstanceIndex: g_Instances slot

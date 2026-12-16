@@ -174,8 +174,7 @@ namespace Spark::Render
                     .Bind(RHI::InputName("g_PreviousDepth"))
                     .BindValid(RHI::InputName("previousDepthValid"));
                 scope.ReadImage(RHI::AttachmentId("ResolvedVelocity")).Bind(RHI::InputName("g_Velocity"));
-                for (const auto& texture : { "GBufferNormal", "GBufferSurface", "GBufferBaseColor",
-                         "GBufferGeometricNormal", "GBufferShadowOriginOffset" })
+                for (const auto& texture : { "GBufferNormal", "GBufferSurface", "GBufferBaseColor" })
                 {
                     const eastl::string input(eastl::string::CtorSprintf(), "g_%s", texture);
                     scope.ReadImage(RHI::AttachmentId(texture)).Bind(RHI::InputName(input.c_str()));
@@ -188,12 +187,6 @@ namespace Spark::Render
                     .Bind(RHI::InputName("g_PreviousGBufferSurface"));
                 scope.ReadPreviousImage(RHI::AttachmentId("GBufferBaseColor"))
                     .Bind(RHI::InputName("g_PreviousGBufferBaseColor"));
-                // Written by the same GBuffer pass, so they share the validity of the three above;
-                // the shader reads none of them when the previous frame left no history.
-                scope.ReadPreviousImage(RHI::AttachmentId("GBufferGeometricNormal"))
-                    .Bind(RHI::InputName("g_PreviousGBufferGeometricNormal"));
-                scope.ReadPreviousImage(RHI::AttachmentId("GBufferShadowOriginOffset"))
-                    .Bind(RHI::InputName("g_PreviousGBufferShadowOriginOffset"));
                 scope.WriteImage(LightHistoryConfidence::Gradient).Bind(RHI::InputName("g_Gradient"));
                 scope.Constant(RHI::InputName("viewIndex"), viewIndex);
                 scope.Constant(RHI::InputName("probeBlockSize"), block);

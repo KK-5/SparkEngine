@@ -16,7 +16,6 @@
 #include <View/ViewTags.h>
 #include <Binding/Material/MaterialBinding.h>
 #include <Binding/Instance/InstanceBinding.h>
-#include <Binding/Geometry/GeometryBinding.h>
 #include <Geometry/MeshGeometry.h>
 
 #include <RenderGraph/RenderGraphBuilder.h>
@@ -40,20 +39,18 @@ namespace Spark::Render
         }
         auto shaderAsset = assetManager->LoadAsset<Resource::ShaderAsset>(assetId);
 
-        // Seven color targets + read-only SceneDepth. The depth format must match the
+        // Six color targets + read-only SceneDepth. The depth format must match the
         // SceneDepth attachment DepthPrePass creates (D32_FLOAT). Lighting reconstructs
         // world position from SceneDepth, so no position target is written.
         RHI::RenderTargetLayout rt;
-        rt.m_colorAttachmentCount = 8;
+        rt.m_colorAttachmentCount = 6;
         // Layout and channel assignment: Shaders/Lib/DeferredShadingCommon.hlsli.
         rt.m_colorFormats[0]      = RHI::Format::R16G16B16A16_FLOAT;  // SceneColor (emissive)
         rt.m_colorFormats[1]      = RHI::Format::R10G10B10A2_UNORM;   // GBufferNormal
         rt.m_colorFormats[2]      = RHI::Format::R8G8B8A8_UNORM;      // GBufferSurface
         rt.m_colorFormats[3]      = RHI::Format::R8G8B8A8_UNORM_SRGB; // GBufferBaseColor
         rt.m_colorFormats[4]      = RHI::Format::R16G16B16A16_FLOAT;  // Velocity (NDC XY, viewZ delta, validity)
-        rt.m_colorFormats[5]      = RHI::Format::R10G10B10A2_UNORM;   // GBufferGeometricNormal
-        rt.m_colorFormats[6]      = RHI::Format::R16G16B16A16_FLOAT;  // GBufferShadowOriginOffset
-        rt.m_colorFormats[7]      = RHI::Format::R16G16B16A16_FLOAT;  // GBufferWorldMotion
+        rt.m_colorFormats[5]      = RHI::Format::R16G16B16A16_FLOAT;  // GBufferWorldMotion
         rt.m_depthStencilFormat   = RHI::Format::D32_FLOAT;
 
         RHI::InputStreamLayout input;
@@ -149,10 +146,6 @@ namespace Spark::Render
                 // kVelocityUnwritten in Lib/Velocity.hlsli: marks pixels no geometry covered.
                 createColor("Velocity", RHI::Format::R16G16B16A16_FLOAT,
                     RHI::ClearValue::CreateVector4Float(65504.f, 65504.f, 0.f, 0.f));
-                createColor("GBufferGeometricNormal", RHI::Format::R10G10B10A2_UNORM,
-                    RHI::ClearValue::CreateVector4Float(0.5f, 0.5f, 1.f, 0.f));
-                createColor("GBufferShadowOriginOffset", RHI::Format::R16G16B16A16_FLOAT,
-                    RHI::ClearValue::CreateVector4Float(0.f, 0.f, 0.f, 0.f));
                 createColor("GBufferWorldMotion", RHI::Format::R16G16B16A16_FLOAT,
                     RHI::ClearValue::CreateVector4Float(0.f, 0.f, 0.f, 0.f));
 
@@ -172,8 +165,7 @@ namespace Spark::Render
                 if (p.ImportShared<MeshGeometryPoolTag>(RHI::AttachmentId("MeshGeometry"))
                     && p.Import<InstanceIDBufferTag>(RHI::AttachmentId("InstanceIDs"))
                     && p.ImportShared<InstancePoolTag>(RHI::AttachmentId("Instances"))
-                    && p.ImportShared<MaterialPoolTag>(RHI::AttachmentId("Materials"))
-                    && p.ImportShared<GeometryPoolTag>(RHI::AttachmentId("Geometries")))
+                    && p.ImportShared<MaterialPoolTag>(RHI::AttachmentId("Materials")))
                 {
                     // The pool is the first vertex stream and the indices, the instance IDs the
                     // second. Every mesh's indices are 32 bit: the model loader writes no other.
@@ -182,10 +174,6 @@ namespace Spark::Render
                     // Through the shared binding, by the stages their inputs declare.
                     s.ReadBuffer(RHI::AttachmentId("Instances"));
                     s.ReadBuffer(RHI::AttachmentId("Materials"));
-                    // The same mesh pool is read by IA and by the PS to reconstruct
-                    // this primitive's positions/normals for shadow-origin correction.
-                    s.ReadBuffer(RHI::AttachmentId("Geometries"));
-                    s.ReadBuffer(RHI::AttachmentId("MeshGeometry"));
                     s.DrawIndirect(InstanceLists::GBuffer::DrawArgumentsName(), InstanceLists::GBuffer::DrawCountName(),
                         vertices, IndexStream{ geometry, RHI::IndexFormat::UINT32 });
                 }

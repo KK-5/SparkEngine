@@ -89,8 +89,6 @@ namespace Spark::Render
                 scope.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_Normal"));
                 scope.ReadImage(RHI::AttachmentId("GBufferSurface")).Bind(RHI::InputName("g_Surface"));
                 scope.ReadImage(RHI::AttachmentId("GBufferBaseColor")).Bind(RHI::InputName("g_BaseColor"));
-                scope.ReadImage(RHI::AttachmentId("GBufferGeometricNormal")).Bind(RHI::InputName("g_GeometricNormal"));
-                scope.ReadImage(RHI::AttachmentId("GBufferShadowOriginOffset")).Bind(RHI::InputName("g_ShadowOriginOffset"));
                 scope.WriteImage(Reservoirs::FinalSample).Bind(RHI::InputName("g_FinalSample"));
                 scope.WriteImage(Reservoirs::FinalWeights).Bind(RHI::InputName("g_FinalWeights"));
                 scope.Constant(RHI::InputName("viewIndex"), view->m_index);

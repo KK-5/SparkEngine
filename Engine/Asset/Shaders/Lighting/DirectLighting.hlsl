@@ -18,9 +18,7 @@ Texture2D         g_GBufferSurface            : register(t1, space2);
 Texture2D         g_GBufferBaseColor          : register(t2, space2);
 Texture2D         g_Depth                     : register(t3, space2);
 Texture2D<float2> g_Velocity                  : register(t4, space2);
-Texture2D         g_GBufferGeometricNormal    : register(t5, space2);
-Texture2D<float4> g_GBufferShadowOriginOffset : register(t6, space2);
-Texture2D<uint4>  g_ReservoirSample           : register(t7, space2);
+Texture2D<uint4>  g_ReservoirSample           : register(t5, space2);
 RWTexture2D<uint4> g_ReservoirWeights         : register(u0, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
 
@@ -64,9 +62,7 @@ PSOutput PSMain(VSOutput input)
 
     const float3 worldPosition = SvPositionToWorld(view, float4(input.Position.xy, gbuffer.Depth, 1.0));
     const float3 eye = mul(view.invView, float4(0.0, 0.0, 0.0, 1.0)).xyz;
-    const DirectLightingSurface surface = MakeDirectLightingSurface(gbuffer, worldPosition,
-        DecodeNormal(g_GBufferGeometricNormal.Load(int3(pixel, 0)).xyz),
-        g_GBufferShadowOriginOffset.Load(int3(pixel, 0)).xyz, eye);
+    const DirectLightingSurface surface = MakeDirectLightingSurface(gbuffer, worldPosition, eye);
     // Match the roughness actually used by BRDF evaluation and GGX sampling.
     output.NormalRoughness = float4(surface.Material.WorldNormal,
         max(saturate(gbuffer.Roughness), BRDF_MIN_PERCEPTUAL_ROUGHNESS));
@@ -78,7 +74,7 @@ PSOutput PSMain(VSOutput input)
         return output;
     }
 
-    const RayTracingLightingSettings settings = MakeDirectLightingSettings(worldPosition);
+    const RayTracingLightingSettings settings = MakeDirectLightingSettings();
     // The sampling pass already chose this pixel's sample. An empty record shades as
     // nothing and leaves the guides written above in place.
     const ReSTIRDIReservoir reservoir = LoadReSTIRDIReservoir(
