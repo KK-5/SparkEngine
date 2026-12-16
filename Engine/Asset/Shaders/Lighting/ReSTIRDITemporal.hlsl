@@ -7,11 +7,6 @@
 #define RESTIR_DI_TEMPORAL_TALBOT_MIS 1
 #endif
 
-// Only affects the confidence propagated by the Talbot path.
-#ifndef RESTIR_DI_TEMPORAL_M_FACTOR
-#define RESTIR_DI_TEMPORAL_M_FACTOR 1
-#endif
-
 struct ScopeParameters
 {
     uint viewIndex;
@@ -79,10 +74,8 @@ ReSTIRDIReservoir LoadTemporalReservoir(TemporalSurfaceMatch match, out int2 gra
     return history;
 }
 
-float EvaluatePreviousTarget(DirectLightingSurface previous, ReSTIRDIReservoir candidate,
-    out float unoccludedQ)
+float EvaluatePreviousTarget(DirectLightingSurface previous, ReSTIRDIReservoir candidate)
 {
-    unoccludedQ = 0.0;
     const uint slot = GetReSTIRDIReservoirLightSlot(candidate);
     const LightData data = GetLightBySlot(slot, true);
     if (!IsReSTIRDILightMappingValid(GetLight(slot), data, candidate.primitiveIndex))
@@ -92,7 +85,6 @@ float EvaluatePreviousTarget(DirectLightingSurface previous, ReSTIRDIReservoir c
 
     LightSample light;
     const float q = EvaluateReservoirTarget(previous, candidate, data, g_MaterialSampler, light);
-    unoccludedQ = q;
     if (g_Scope.useRayTracedCorrection != 0u && q > 0.0)
     {
         const RayTracingLightingSettings settings = MakeDirectLightingSettings(previous.Geometry.WorldPosition);
@@ -104,53 +96,21 @@ float EvaluatePreviousTarget(DirectLightingSurface previous, ReSTIRDIReservoir c
     return q;
 }
 
-// RTXDI fused Pairwise MIS, adapted to the two temporal representatives.
-// https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/PairwiseStreaming.hlsli#L55-L58
-// https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/Utils/Math.hlsli#L106-L112
-float TemporalMFactor(float previousQ, float currentQ)
-{
-    if (previousQ <= 0.0 || currentQ >= previousQ)
-    {
-        return 1.0;
-    }
-    const float ratio = currentQ / previousQ;
-    const float square = ratio * ratio;
-    const float fourth = square * square;
-    return fourth * fourth;
-}
-
 // Lin et al., "Generalized Resampled Importance Sampling: Foundations of ReSTIR"
 // (SIGGRAPH 2022), Eq. (36) and Sec. 6.2 on confidence-weighted reservoir merging.
 // https://graphics.cs.utah.edu/research/projects/gris/sig22_GRIS.pdf
 float TemporalCandidateWeight(DirectLightingSurface previous, ReSTIRDIReservoir candidate,
-    float qCurrent, float currentM, float historyM, bool fromHistory, out float mFactor)
+    float qCurrent, float currentM, float historyM, bool fromHistory)
 {
-    mFactor = 1.0;
-    if (!IsValidReSTIRDIReservoir(candidate) || !(candidate.weight > 0.0))
+    if (!IsValidReSTIRDIReservoir(candidate) || !(candidate.weight > 0.0) || !(qCurrent > 0.0))
     {
-        return 0.0;
-    }
-    if (!(qCurrent > 0.0))
-    {
-#if RESTIR_DI_TEMPORAL_TALBOT_MIS && RESTIR_DI_TEMPORAL_M_FACTOR
-        // A valid history sample lost all support. Its stored target is the
-        // unoccluded score at the source, so no visibility ray is needed.
-        if (fromHistory)
-        {
-            mFactor = TemporalMFactor(candidate.targetPdf, 0.0);
-        }
-#endif
         return 0.0;
     }
 
 #if RESTIR_DI_TEMPORAL_TALBOT_MIS
     // Evaluate both source densities at this same candidate, even if the other
     // reservoir only carries M. Previous-frame visibility follows the correction mode.
-    float unoccludedQ;
-    const float qPrevious = EvaluatePreviousTarget(previous, candidate, unoccludedQ);
-#if RESTIR_DI_TEMPORAL_M_FACTOR
-    mFactor = TemporalMFactor(unoccludedQ, qCurrent);
-#endif
+    const float qPrevious = EvaluatePreviousTarget(previous, candidate);
     const float currentMass = currentM * qCurrent;
     const float historyMass = historyM * qPrevious;
     const float denominator = currentMass + historyMass;
@@ -170,10 +130,8 @@ ReSTIRDIReservoir CombineTemporalReservoirs(DirectLightingSurface current, Direc
     ReSTIRDIReservoir winner = initial;
 
     // Stream both representatives using the current receiver's target. Clamping M leaves W intact.
-    float currentFactor;
-    float historyFactor = 1.0;
     float weightSum = TemporalCandidateWeight(previous, initial, initial.targetPdf,
-        currentM, historyM, false, currentFactor);
+        currentM, historyM, false);
     selectedPrevious = false;
     if (IsValidReSTIRDIReservoir(history))
     {
@@ -181,7 +139,7 @@ ReSTIRDIReservoir CombineTemporalReservoirs(DirectLightingSurface current, Direc
         const float q = EvaluateReservoirTarget(current, history,
             GetLight(GetReSTIRDIReservoirLightSlot(history)), g_MaterialSampler, light);
         const float historyWeight = TemporalCandidateWeight(previous, history, q,
-            currentM, historyM, true, historyFactor);
+            currentM, historyM, true);
         selectedPrevious = UpdateWeightedReservoir(weightSum, historyWeight, randomSample);
         if (selectedPrevious)
         {
@@ -194,9 +152,8 @@ ReSTIRDIReservoir CombineTemporalReservoirs(DirectLightingSurface current, Direc
             winner.hitT = 0.0;
         }
     }
-    // Both candidates constrain future confidence, regardless of which won.
-    // This draw and its normalization use the original capped historyM.
-    const float totalM = currentM + historyM * min(currentFactor, historyFactor);
+    // Count both accepted sources, including zero-contribution estimates.
+    const float totalM = currentM + historyM;
     if (!(weightSum > 0.0) || !isfinite(weightSum))
     {
         return EmptyReSTIRDIReservoir(totalM);
@@ -209,8 +166,7 @@ ReSTIRDIReservoir CombineTemporalReservoirs(DirectLightingSurface current, Direc
     winner.weight = weightSum / qCurrent;
 #else
     // Both sources score the same winner, even when history contributed only its count.
-    float unoccludedQ;
-    const float qPrevious = EvaluatePreviousTarget(previous, winner, unoccludedQ);
+    const float qPrevious = EvaluatePreviousTarget(previous, winner);
     const float pi = selectedPrevious ? qPrevious : qCurrent;
     const float piSum = currentM * qCurrent + historyM * qPrevious;
     winner.weight = piSum > 0.0 ? (weightSum * (pi / piSum)) / qCurrent : 0.0;

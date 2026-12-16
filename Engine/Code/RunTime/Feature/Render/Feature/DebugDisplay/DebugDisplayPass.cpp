@@ -82,10 +82,13 @@ namespace Spark::Render
                 const bool showConfidence = mode == ViewportRenderMode::Confidence;
                 const bool showGradient = mode == ViewportRenderMode::Gradient;
                 const bool showReGIR = mode == ViewportRenderMode::ReGIRCells;
-                const bool showInitialWeight = mode == ViewportRenderMode::InitialReservoirWeight;
-                const bool showWeight = showInitialWeight || mode == ViewportRenderMode::TemporalReservoirWeight;
+                const bool showWeight = mode == ViewportRenderMode::SpatialReservoirWeight;
+                const bool initialEnergy = mode == ViewportRenderMode::InitialReservoirEnergy;
+                const bool temporalEnergy = mode == ViewportRenderMode::TemporalReservoirEnergy;
+                const bool showEnergy = initialEnergy || temporalEnergy
+                    || mode == ViewportRenderMode::SpatialReservoirEnergy;
                 const bool showWinner = mode == ViewportRenderMode::TemporalWinner;
-                const bool readsMainView = showConfidence || showGradient || showReGIR || showWeight || showWinner;
+                const bool readsMainView = showConfidence || showGradient || showReGIR || showWeight || showEnergy || showWinner;
                 const auto* mainView = readsMainView
                     ? FindFirstViewComponent<MainViewTag, ViewIndex>(rhiContext) : nullptr;
                 if (readsMainView && !mainView)
@@ -129,14 +132,15 @@ namespace Spark::Render
                     useReference ? RTXDIGradientReference::kGradFactor : LightHistoryConfidence::kProbeBlockSize);
                 s.Constant(RHI::InputName("showReGIR"), showReGIR ? 1u : 0u);
                 s.Constant(RHI::InputName("showReservoirWeight"), showWeight ? 1u : 0u);
+                s.Constant(RHI::InputName("showReservoirEnergy"), showEnergy ? 1u : 0u);
                 s.Constant(RHI::InputName("showTemporalWinner"), showWinner ? 1u : 0u);
                 s.Constant(RHI::InputName("mainViewIndex"), mainView ? mainView->m_index : 0u);
                 // Only the signal being presented: the shader reads no input this Scope leaves
                 // unbound, and the others' resources need not exist this frame.
-                if (showWeight)
+                if (showWeight || showEnergy)
                 {
-                    const auto& weights = showInitialWeight
-                        ? ReSTIRDIReservoirs::InitialWeights : ReSTIRDIReservoirs::FinalWeights;
+                    const auto& weights = initialEnergy ? ReSTIRDIReservoirs::InitialWeights
+                        : temporalEnergy ? ReSTIRDIReservoirs::TemporalWeights : ReSTIRDIReservoirs::FinalWeights;
                     s.ReadImage(weights).Bind(RHI::InputName("g_ReservoirWeights"));
                 }
                 else if (showWinner)

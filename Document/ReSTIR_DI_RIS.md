@@ -347,7 +347,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 | `lightData` | Sample.x | bit 31 标记有效，bit 30 标记由 BRDF 提议生成，其余位保存原始 `SceneLights` 槽号 |
 | `primitiveIndex` | Sample.y | 获选发光三角形的索引，解析灯写 0 |
 | `uvData` | Sample.z | 两个 16 位 UNORM 采样坐标，几何灯存重心坐标，解析灯沿用现有坐标约定 |
-| `M` | Sample.w | 浮点置信权重，以 `asuint(M)` 存储并用 `asfloat` 读取。初始 RIS 写 1，未采样写 0，时域复用保留小数部分 |
+| `M` | Sample.w | 浮点置信权重，以 `asuint(M)` 存储并用 `asfloat` 读取。初始 RIS 写 1，未采样写 0 |
 | `targetPdf` | Weights.x | 灯采样坐标口径的目标评分 $q$ |
 | `weight` | Weights.y | 灯采样坐标口径的归一化权重 $W$ |
 | `packedSourcePdfAndVisibility` | Weights.z | bit 0 是当前接收点的可见性证明，最终着色后保存实测结果，bits 31–1 保存来源样本的灯内 PDF |
@@ -467,22 +467,13 @@ $$
 
 在输入固定时，$q_c(Y)W_{\mathrm{out}}$ 与本次抽签结果无关。最终可见性、颜色和跨帧传播仍受获胜样本影响。`RAY_TRACED` 对两个有贡献的候选分别检查历史可见性，每像素最多发出两条历史校正射线。
 
-**MFactor 与历史置信度**
+**时域置信计数**
 
-Talbot 路径默认启用 `RESTIR_DI_TEMPORAL_M_FACTOR=1`。参考 RTXDI [融合时空复用对历史代表的处理](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/SpatioTemporalResampling.hlsli#L113-L125)、[Pairwise MIS 有效计数](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/PairwiseStreaming.hlsli#L55-L58) 和 [MFactor](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/Utils/Math.hlsli#L106-L112)，将置信度衰减用于两个时域代表。记 $u_h,u_c$ 为未遮挡目标评分，分别在上一帧和当前帧对同一个代表求值。
+两种时域 MIS 都使用 $M_{\mathrm{out}}=M_c+\min(M_{\mathrm{prev}},20M_c)$。没有接纳历史时只保留 $M_c$。零贡献的估计仍计数，Boiling Filter 剔除的记录清零。保留浮点存储格式。
 
-$$
-F(Y)=\begin{cases}
-1 & u_h(Y)\le 0\ \text{或没有代表},\\
-\min(1,u_c(Y)/u_h(Y))^8 & u_h(Y)>0.
-\end{cases}
-\qquad
-M_{\mathrm{out}}=M_c+M_h\min(F(Y_c),F(Y_h)).
-$$
+在低粗糙度金属地面的对照测试中，上一帧空间结果参与时域复用时，矩形灯和发光面片的反射均出现持续亮斑。关闭 Disocclusion Boost 后亮斑减少，进一步移除时域 M Factor 后亮斑消失。测试保留了 Talbot MIS 和空间历史反馈。时域计数会直接参与同帧空间候选竞争，后续若评估置信度衰减，将其放在完整的 [Spatial Pairwise MIS](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/PairwiseStreaming.hlsli#L43-L81) 中验证。
 
-两份代表都参与置信度计算，与谁获胜无关。历史代表的当前评分降为零时，直接用它已保存的正评分判定 $F(Y_h)=0$。其余有效候选复用历史可见性校正前的评分，无需额外射线。只将衰减应用于输出 $M$，本轮 MIS 和 $W$ 仍使用截断后的原始 $M_h$。将此宏设为 `0` 或使用下方对照路径时，$M_{\mathrm{out}}=M_c+M_h$。
-
-两张纹理的格式和大小不变。每个已采样像素至少含当帧的一份初始估计。读取时丢弃旧整数编码的非零小计数，防止热重载后将它们误作浮点历史。
+排查时依次比较 Initial、Temporal、Spatial 三个 Reservoir Energy 视图。它们用同一色阶显示 `targetPdf × weight`，即未遮挡的亮度估计。Spatial Reservoir Weight 显示最终归一化权重。Temporal Winner 用绿色表示本帧代表、蓝色表示历史代表、黑色表示无有效代表。
 
 **对照路径 · RTXDI DI 获胜后校正**
 
@@ -589,7 +580,7 @@ if (center.M < targetHistoryLength)
 count = min(count, 32u);
 ```
 
-**待定参数为 `targetHistoryLength`。** SDK 默认初始化为 0，照搬此值时不会触发增强。建议先讨论是否取时域上限 20。以普通 2、增强 8 为例，`M=1` 时共尝试 8 个邻居，`M=21` 时尝试 2 个。32 的上限来自接纳掩码的位数。
+默认将 `targetHistoryLength` 设为 0，关闭增强采样，每个像素尝试 2 个邻居。保留 8 个邻居的增强预算，只有阈值大于中心计数时才启用。32 的上限来自接纳掩码的位数。
 
 同屏 fallback 可能继承较大的 `M`，新露出区域未必都会触发增强。先保留 SDK 的计数规则，另行评估是否需要传递匹配类型。`TemporalSamplePositions` 的无效值也可能表示历史没有有效代表，不能单独用来判断反遮挡。
 

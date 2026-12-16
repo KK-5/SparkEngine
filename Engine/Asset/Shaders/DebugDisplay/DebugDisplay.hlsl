@@ -25,6 +25,7 @@ struct ScopeParameters
     uint showReGIR;
     uint mainViewIndex;
     uint showReservoirWeight;
+    uint showReservoirEnergy;
     uint showTemporalWinner;
 };
 
@@ -98,18 +99,18 @@ float3 ShowReGIRCell(float2 viewUV)
     return color * lerp(1.0, 0.45, distanceToCenter);
 }
 
-float3 ShowReservoirWeight(float weight)
+float3 ShowReservoirValue(float value)
 {
-    // Display-space stops at W = 0.1, 1, 10, 100, 1000, 10000.
+    // Fixed stops across all stages: 0.1, 1, 10, 100, 1000, 10000.
     static const float3 colors[] = {
         float3(0, 0, 1), float3(0, 1, 1), float3(0, 1, 0),
         float3(1, 1, 0), float3(1, 0, 0), float3(1, 1, 1)
     };
-    if (weight <= 0.0)
+    if (value <= 0.0)
     {
         return 0.0;
     }
-    const float t = clamp(log10(weight) + 1.0, 0.0, 5.0);
+    const float t = clamp(log10(value) + 1.0, 0.0, 5.0);
     const uint index = min(uint(t), 4u);
     return lerp(colors[index], colors[index + 1u], t - float(index));
 }
@@ -138,7 +139,7 @@ float4 PSMain(VSOutput input) : SV_Target0
 
     [branch]
     if (g_Scope.showConfidence != 0 || g_Scope.showGradient != 0
-        || g_Scope.showReservoirWeight != 0 || g_Scope.showTemporalWinner != 0)
+        || g_Scope.showReservoirWeight != 0 || g_Scope.showReservoirEnergy != 0 || g_Scope.showTemporalWinner != 0)
     {
         const ViewData mainView = GetView(g_Scope.mainViewIndex);
         const int2 extent = int2(mainView.viewSizeAndInvSize.xy);
@@ -146,10 +147,12 @@ float4 PSMain(VSOutput input) : SV_Target0
         const int2 pixel = int2(mainView.viewRectMin.xy) + localPixel;
 
         [branch]
-        if (g_Scope.showReservoirWeight != 0)
+        if (g_Scope.showReservoirWeight != 0 || g_Scope.showReservoirEnergy != 0)
         {
-            const float weight = LoadReSTIRDIReservoirWeights(g_ReservoirWeights, pixel).weight;
-            return float4(ShowReservoirWeight(weight), 1.0);
+            const ReSTIRDIReservoir reservoir = LoadReSTIRDIReservoirWeights(g_ReservoirWeights, pixel);
+            const float value = g_Scope.showReservoirEnergy != 0
+                ? GetReSTIRDIReservoirScore(reservoir) : reservoir.weight;
+            return float4(ShowReservoirValue(value), 1.0);
         }
 
         [branch]

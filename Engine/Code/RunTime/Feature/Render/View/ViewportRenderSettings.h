@@ -15,8 +15,10 @@ namespace Spark::Render
         //!< change. All ratios, so the view needs no exposure.
         Gradient,
         ReGIRCells, //!< The world-space Onion cell at each visible surface.
-        InitialReservoirWeight,
-        TemporalReservoirWeight,
+        InitialReservoirEnergy,
+        TemporalReservoirEnergy,
+        SpatialReservoirEnergy,
+        SpatialReservoirWeight,
         TemporalWinner,
     };
 

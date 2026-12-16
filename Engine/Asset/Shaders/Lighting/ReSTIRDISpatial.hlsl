@@ -28,7 +28,7 @@ RWTexture2D<uint4> g_FinalWeights : register(u1, space2);
 // The boost count sizes the arrays. Keep regular <= boost <= 32 (accepted mask).
 static const uint kSpatialSamples = 2u;
 static const uint kDisocclusionBoostSamples = 8u;
-static const float kTargetHistoryLength = 20.0;
+static const float kTargetHistoryLength = 0.0; // Disable disocclusion boost.
 static const float kSpatialRadius = 32.0;
 
 // Interleave four phase-shifted R2 sequences, one per quadrant. Generate offsets
