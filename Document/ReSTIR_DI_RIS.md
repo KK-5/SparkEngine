@@ -281,19 +281,35 @@ $$
 
 设活跃局部灯列表有 $N$ 项，抽中的网格有 $T_l$ 个三角形。均匀模式下，解析灯的候选概率为 $q(l)=1/N$，网格三角形的候选概率为 $q(l,t)=1/(N T_l)$。填槽按这个联合概率计算 RIS 权重，获选样本保存原始灯槽 ID、`PrimitiveIndex` 和 $W$。覆盖范围外的均匀回退沿用同一套两级选样，直接用实际联合概率给样本加权。
 
-建表复用发光灯槽中的 `GeometryData` 和实例变换。通过现有索引寻址只取三个顶点位置，计算世界空间重心和面积，用近似立体角乘发光亮度作为体积评分。沿用现有发光网格的双面发光规则。第一版以材质的发光颜色和强度估计评分，发光纹理在正式着色时按采样点的 UV 求值。 [几何读取](../Engine/Asset/Shaders/Lib/Geometry/MeshGeometry.hlsli#L47) · [世界空间三角形](../Engine/Asset/Shaders/Lib/Geometry/GeometrySurface.hlsli#L19) · [最终发光求值](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L233)
+建表复用发光灯槽中的 `GeometryData` 和实例变换。通过现有索引寻址只取三个顶点位置，计算世界空间重心和面积，用近似立体角乘发光亮度作为体积评分。沿用现有发光网格的双面发光规则。第一版以材质的发光颜色和强度估计评分，发光纹理在正式着色时按采样点的 UV 求值。 [几何读取](../Engine/Asset/Shaders/Lib/Geometry/MeshGeometry.hlsli#L47) · [世界空间三角形](../Engine/Asset/Shaders/Lib/Geometry/GeometrySurface.hlsli#L19) · [最终发光求值](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L307)
 
-读取 ReGIR 槽时，在 `PrimitiveIndex` 指定的三角形上均匀抽一点。此时面积条件 PDF 为 $1/A_t$，其中 $A_t$ 是该三角形的世界空间面积。现有网格采样会在着色阶段抽三角形，因此其 PDF 还含有 $1/T_l$。在 ReGIR 路径中，这个因子已经计入建表的 $q(l,t)$。 [现有网格采样 PDF](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L229)
+读取 ReGIR 槽时，在 `PrimitiveIndex` 指定的三角形上均匀抽一点。此时面积条件 PDF 为 $1/A_t$，其中 $A_t$ 是该三角形的世界空间面积。现有网格采样会在着色阶段抽三角形，因此其 PDF 还含有 $1/T_l$。在 ReGIR 路径中，这个因子已经计入建表的 $q(l,t)$。 [现有网格采样 PDF](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L302)
 
 按已验收抓帧的 2,229 格、每格 64 槽、每槽 8 个候选计算，一帧约有 114 万次候选评分。若几何灯占候选的三分之一，按每个候选读取三个 32 位索引和三个顶点位置估算，几何读取的有效载荷约为每帧 18.3 MB。实际显存流量受缓存命中和访问分布影响，以建表 pass 的 GPU 耗时判断是否值得增加缓存。如果重复读取和变换成为瓶颈，再缓存逐三角形的世界空间重心、面积和平均发光亮度，供后续候选评分复用。每次建表仍重新抽候选，实际着色仍在获选三角形上抽点。 [当前建表预算](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/ReGIRBuildPass.cpp#L16)
 
 ### 2. 像素级初始 RIS
 
-`ReSTIRDISamplingPass` 使用 `SampleReSTIRDI()`，为每个像素分别分配 8 个局部灯候选、1 个方向光候选和 1 次 BRDF 采样。格内局部灯从 ReGIR 槽取样，格外均匀选局部灯。方向光从独立灯池取样。BRDF 射线命中发光网格时生成灯光候选。空槽、采样失败和零贡献都以零权重计入各自的采样预算。 [候选预算](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L11) · [采样入口](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L136)
+`ReSTIRDISamplingPass` 使用 `SampleReSTIRDI()`，为每个像素分别分配 8 次局部选灯、1 次方向光选灯和 1 次全局 BRDF 射线采样。格内局部灯从 ReGIR 槽取样，格外均匀选局部灯。方向光从独立灯池取样。BRDF 射线命中发光网格时生成灯光候选。空槽、采样失败和零贡献都以零权重计入各自的采样预算。 [候选预算](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L12) · [采样入口](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L244)
 
-每个有效候选用当前表面的漫反射与镜面 BRDF 乘入射辐亮度，再取亮度作为未遮挡评分 $t_i$。候选权重还乘以对应来源的采样校正、MIS 权重和候选数的倒数。局部灯与 BRDF 对发光网格使用平衡启发式，参考灯光 PDF 为均匀局部选灯概率乘灯内 PDF。ReGIR 槽权重用于校正实际的局部灯候选。槽已经选定三角形时，代码移除灯内 PDF 中重复计入的均匀选三角形因子。 [候选来源与评分](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L63) · [平衡启发式](../Engine/Asset/Shaders/Lib/Sample/MIS.hlsli#L6)
+每个有效候选用当前表面的漫反射与镜面 BRDF 乘入射辐亮度，再取亮度作为未遮挡评分 $t_i$。候选权重还乘以对应来源的采样校正、MIS 权重和候选数的倒数。局部灯与 BRDF 对发光网格使用平衡启发式，参考灯光 PDF 为均匀局部选灯概率乘灯内 PDF。ReGIR 槽权重用于校正实际的局部灯候选。槽已经选定三角形时，代码移除灯内 PDF 中重复计入的均匀选三角形因子。 [候选来源与评分](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L81) · [平衡启发式](../Engine/Asset/Shaders/Lib/Sample/MIS.hlsli#L6)
 
-初始 RIS 在立体角口径计算获选样本 $Y$ 的评分 $t_Y$ 和权重 $W_\omega=S/t_Y$，各来源的候选数已计入候选权重。写记录时按 [3.3.1 统一蓄水池字段](#331-统一蓄水池字段)换到 RTXDI 的灯采样坐标口径，已完成的初始 RIS 计为 $M=1$。着色 Pass 从记录重建灯光样本、还原立体角权重、求可见性和直接光贡献，再把可见性和命中距离写回。两个 RELAX 通道使用同一个距离。 [像素权重归一化](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L228) · [记录写入与样本重建](../Engine/Asset/Shaders/Lighting/DirectLightingCommon.hlsli#L36)
+**默认路径（`RESTIR_DI_ANALYTIC_BRDF_PER_LIGHT=0`）。** 全局 BRDF 方向同时用于发光网格的 TLAS 查询和[解析灯遍历](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L205)。遍历活跃局部灯和方向光列表，对矩形灯和有限角度方向光[反解采样坐标](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L232)。解析灯互不遮挡，同方向的所有命中分别进入蓄水池。点光源、聚光灯和零角度方向光只走直接选灯。后续可用 Light BVH 加速局部灯遍历。
+
+两侧 MIS 使用相同的参考密度。设灯池大小为 $K$，选灯次数为 $N$，灯光侧密度为 $N p_{\mathrm{light}}(Y\mid l)/K$，一次全局 BRDF 采样的密度为 $p_{\mathrm{BRDF}}(Y)$。矩形灯使用整个活跃局部灯池和 8 次选灯，方向光使用独立方向光池和 1 次选灯。BRDF 侧遍历全部灯，因此命中贡献无需再乘选灯权重。
+
+**参考路径（`RESTIR_DI_ANALYTIC_BRDF_PER_LIGHT=1`）。** 关闭全局 BRDF 方向的解析灯遍历，保留发光网格查询。每次选中矩形灯或有限角度方向光，再用独立的 Sobol 维度组生成一个 BRDF 方向，只与选中的灯求交。局部灯最多追加 8 次，方向光最多追加 1 次。
+
+参考路径的两个候选分别[进入同一个蓄水池](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L150)。设选灯权重为 $W_l$，该类选灯尝试次数为 $N$，两种技术各抽一次，对每个候选方向 $Y$ 使用平衡启发式。
+
+$$
+w(Y)=\frac{W_l}{N}\frac{t(Y)}{p_{\mathrm{light}}(Y\mid l)+p_{\mathrm{BRDF}}(Y)}.
+$$
+
+两个 PDF 都按立体角计算，BRDF 密度包含漫反射与镜面分支概率。未命中时该次尝试贡献零，不重抽，也不改变另一候选的分母。解析求交只确定灯面位置，获胜后仍需检查遮挡。`sourcePdf` 只记录灯内 PDF，初始 $M$ 仍为 1。
+
+验收时固定视角，对照矩形灯与等辐亮度发光面片在粗糙度 0.043、0.1 和粗糙表面上的镜面方差与多帧平均亮度。另测遮挡、有限角度太阳和初始 RIS 的 GPU 耗时。
+
+初始 RIS 在立体角口径计算获选样本 $Y$ 的评分 $t_Y$ 和权重 $W_\omega=S/t_Y$，各来源的候选数已计入候选权重。写记录时按 [3.3.1 统一蓄水池字段](#331-统一蓄水池字段)换到 RTXDI 的灯采样坐标口径，已完成的初始 RIS 计为 $M=1$。着色 Pass 从记录重建灯光样本、还原立体角权重、求可见性和直接光贡献，再把可见性和命中距离写回。两个 RELAX 通道使用同一个距离。 [像素权重归一化](../Engine/Asset/Shaders/Lib/Sample/ReSTIRDISampling.hlsli#L364) · [记录写入与样本重建](../Engine/Asset/Shaders/Lighting/DirectLightingCommon.hlsli#L36)
 
 ### 3. 对齐 RTXDI Full Sample 的 ReSTIR DI
 
@@ -360,7 +376,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 
 每个蓄水池是 Sample 和 Weights 两张图；上一帧只对最终蓄水池声明读取。
 
-着色时用样本引用和当帧灯记录重建 `LightSample`，从 G-buffer 重算 BRDF。初始代表在当前表面通过筛选后可免去重复查询。跨帧或跨像素替换代表时，必须清除原接收点的可见性证明并重新测量。可见时记录灯距，遮挡时记录到遮挡物的距离，空记录的 `hitT` 为 0。 [样本重建](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L229) · [直接光着色](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L13-L70) · [RTXDI 最终距离](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/ShadingHelpers.hlsli)
+着色时用样本引用和当帧灯记录重建 `LightSample`，从 G-buffer 重算 BRDF。初始代表在当前表面通过筛选后可免去重复查询。跨帧或跨像素替换代表时，必须清除原接收点的可见性证明并重新测量。可见时记录灯距，遮挡时记录到遮挡物的距离，空记录的 `hitT` 为 0。 [样本重建](../Engine/Asset/Shaders/Lib/Sample/LightSampling.hlsli#L302) · [直接光着色](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L13-L70) · [RTXDI 最终距离](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/ShadingHelpers.hlsli)
 
 ##### 样本历史输出的迁移
 
@@ -500,7 +516,7 @@ $$
 
 ##### 3.3.4 已接入的可见性筛选
 
-- **初始可见性始终开启。** [初始 RIS](../Engine/Asset/Shaders/Lighting/ReSTIRDISampling.hlsl#L61) 仅检查获胜代表。BRDF 命中直接通过，其他代表按量化坐标重建后做保守遮挡查询，发光网格还要检查原始接收射线。通过时写 `visibility=1`，失败时清空代表并保留 `M=1`。 [RTXDI 初始可见性筛选](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L593-L616) · [RTXDI 丢弃遮挡样本](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/Reservoir.hlsli#L71-L88)
+- **初始可见性始终开启。** [初始 RIS](../Engine/Asset/Shaders/Lighting/ReSTIRDISampling.hlsl#L61) 仅检查获胜代表。全局 BRDF 射线命中发光网格时直接通过，其他代表按量化坐标重建后做保守遮挡查询，发光网格还要检查原始接收射线。通过时写 `visibility=1`，失败时清空代表并保留 `M=1`。 [RTXDI 初始可见性筛选](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/InitialSampling.hlsli#L593-L616) · [RTXDI 丢弃遮挡样本](https://github.com/NVIDIA-RTX/RTXDI-Library/blob/main/Include/Rtxdi/DI/Reservoir.hlsli#L71-L88)
 - **上一帧可见性。** `RAY_TRACED` 在历史表面向历史灯样本查询，用已有的上一帧 TLAS 和保守的 opaque 查询。其结果参与历史侧归一化。按 SDK 默认关闭 `enableVisibilityShortcut`。 [SparkEngine 上一帧 TLAS 绑定](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/LightHistoryGradientPass.cpp#L127-L153) · [Full Sample 时域可见性查询](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Samples/FullSample/Shaders/LightingPasses/RtxdiApplicationBridge/RAB_VisibilityTest.hlsli#L60-L69)
 - **最终着色。** 当前初始代表获胜时复用可见性，直接写灯距。历史代表获胜时清除 `FoundByBrdf`、`visibility` 和 `hitT`，由 `DirectLightingPass` 查询当前接收点的最近遮挡物，写回最终可见性及 RELAX 距离。 [SparkEngine BRDF 命中与阴影分支](../Engine/Asset/Shaders/Lib/RayTracing/RayTracingDirectLighting.hlsli#L15-L58) · [RELAX 距离写入](../Engine/Asset/Shaders/Lighting/DirectLighting.hlsl#L92-L110)
 

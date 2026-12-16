@@ -9,6 +9,7 @@
 #include <Shaders/Lib/Sample/TriangleSampling.hlsli>
 
 static const float LIGHT_INFINITE_DISTANCE = 3.402823466e+38;
+static const float kDeltaConeHeight = 1e-12;
 
 // Receiver-independent coordinates: reconstruct the same light sample at another
 // receiver without generating new random numbers. This is not a ReSTIR reservoir.
@@ -99,7 +100,7 @@ bool EvaluateAnalyticSampleGeometry(LightSamplingContext context, LightSampleLoc
         lightSample.Distance = LIGHT_INFINITE_DISTANCE;
         lightSample.Pdf = 1.0;
         // A numerically negligible cone can use the delta limit.
-        lightSample.IsDelta = light.directionalConeHeight <= 1e-12;
+        lightSample.IsDelta = light.directionalConeHeight <= kDeltaConeHeight;
         lightSample.IsInfinite = true;
         if (!lightSample.IsDelta)
         {
@@ -226,6 +227,78 @@ bool ReconstructAnalyticLightSample(LightSamplingContext context, LightSampleLoc
     return true;
 }
 
+// Invert EvaluateAnalyticSampleGeometry at the unoffset receiver. A hit only
+// identifies a point on the selected emitter; it carries no visibility proof.
+bool IntersectRectLight(AnalyticLightData light, float3 origin, float3 direction, out float2 coordinates)
+{
+    coordinates = 0.0;
+    const float denominator = dot(direction, light.direction);
+    if (denominator >= 0.0 || light.halfWidth <= 0.0 || light.halfHeight <= 0.0)
+    {
+        return false;
+    }
+
+    const float3 toCenter = light.position - origin;
+    const float t = dot(toCenter, light.direction) / denominator;
+    if (!(t > 0.0) || !isfinite(t))
+    {
+        return false;
+    }
+
+    const float3 offset = direction * t - toCenter;
+    const float3 up = cross(light.direction, light.right);
+    const float2 local = float2(dot(offset, light.right), dot(offset, up));
+    const float2 halfSize = float2(light.halfWidth, light.halfHeight);
+    coordinates = 0.5 + 0.5 * (local / halfSize);
+    return all(abs(local) <= halfSize);
+}
+
+bool IntersectDirectionalLight(AnalyticLightData light, float3 direction, out float2 coordinates)
+{
+    coordinates = 0.0;
+    if (light.directionalConeHeight <= kDeltaConeHeight || dot(light.direction, light.direction) == 0.0)
+    {
+        return false;
+    }
+
+    const float3 axis = normalize(-light.direction);
+    // Half the squared chord length preserves small angles where 1 - dot rounds to zero.
+    const float3 delta = direction - axis;
+    const float oneMinusCosTheta = 0.5 * dot(delta, delta);
+    if (oneMinusCosTheta > light.directionalConeHeight)
+    {
+        return false;
+    }
+
+    const float x = dot(direction, light.right);
+    const float y = dot(direction, cross(axis, light.right));
+    coordinates.x = oneMinusCosTheta / light.directionalConeHeight;
+    coordinates.y = (x == 0.0 && y == 0.0) ? 0.0 : frac(atan2(y, x) / (2.0 * PI));
+    return true;
+}
+
+bool SampleAnalyticLightFromDirection(LightSamplingContext context, uint lightSlotId,
+    AnalyticLightData light, float3 direction, out LightSample lightSample)
+{
+    lightSample = (LightSample)0;
+    LightSampleLocation location = (LightSampleLocation)0;
+    location.LightSlotId = lightSlotId;
+    bool hit = false;
+    if (light.type == LIGHT_TYPE_RECT)
+    {
+        hit = IntersectRectLight(light, context.WorldPosition, direction, location.Coordinates);
+    }
+    else if (light.type == LIGHT_TYPE_DIRECTIONAL)
+    {
+        hit = IntersectDirectionalLight(light, direction, location.Coordinates);
+    }
+    if (!hit)
+    {
+        return false;
+    }
+    return ReconstructAnalyticLightSample(context, location, light, lightSample);
+}
+
 bool ReconstructLightSample(LightSamplingContext context, LightSampleLocation location, LightData data,
     SamplerState materialSampler, out LightSample lightSample)
 {
@@ -281,8 +354,8 @@ bool SampleSelectedLight(LightSamplingContext context, uint lightSlotId,
 }
 
 // Visibility, ray offsets, BRDFs and integration belong to the caller. Rect lights
-// in g_Lights are not automatically intersectable geometry: only use a competing
-// BSDF-hit MIS PDF when that technique can actually hit the same emitter. Do not
+// in g_Lights are not TLAS geometry. ReSTIR DI tests selected analytic lights
+// separately, without changing the global BSDF-hit technique. Do not
 // register one physical emitter as both a rect light and an emissive mesh.
 // Environment sampling needs a radiance environment input/distribution; the scene's
 // prefiltered IBL cubes are not such an input and are not sampled here.
