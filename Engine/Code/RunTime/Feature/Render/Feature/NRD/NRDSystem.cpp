@@ -89,12 +89,10 @@ namespace Spark::Render
 
             settings.diffuseMaxAccumulatedFrameNum = GetRelaxHistoryFrames(denoising.m_diffuseHistorySeconds, frameTime);
             settings.specularMaxAccumulatedFrameNum = GetRelaxHistoryFrames(denoising.m_specularHistorySeconds, frameTime);
-            const float fastFraction = ClampDenoisingSetting(denoising.m_fastHistoryFraction,
-                0.0f, 1.0f, defaults.m_fastHistoryFraction);
-            settings.diffuseMaxFastAccumulatedFrameNum = eastl::max(uint32_t{ 1 },
-                static_cast<uint32_t>(settings.diffuseMaxAccumulatedFrameNum * fastFraction));
-            settings.specularMaxFastAccumulatedFrameNum = eastl::max(uint32_t{ 1 },
-                static_cast<uint32_t>(settings.specularMaxAccumulatedFrameNum * fastFraction));
+            settings.diffuseMaxFastAccumulatedFrameNum = eastl::min(settings.diffuseMaxAccumulatedFrameNum,
+                GetRelaxHistoryFrames(denoising.m_diffuseFastHistorySeconds, frameTime));
+            settings.specularMaxFastAccumulatedFrameNum = eastl::min(settings.specularMaxAccumulatedFrameNum,
+                GetRelaxHistoryFrames(denoising.m_specularFastHistorySeconds, frameTime));
             const uint32_t shortestFastHistory = eastl::min(settings.diffuseMaxFastAccumulatedFrameNum,
                 settings.specularMaxFastAccumulatedFrameNum);
             settings.historyFixFrameNum = eastl::min(shortestFastHistory - 1,

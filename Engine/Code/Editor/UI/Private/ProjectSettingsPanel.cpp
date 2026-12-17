@@ -108,8 +108,10 @@ namespace Editor
                     "%.2f", "Longer history reduces diffuse noise but can react more slowly to changing light. Minimum one frame.");
                 drawFloat(groupIndent, "Specular History (s)", settings.m_specularHistorySeconds, 0.01f, 0.f, maxFloat,
                     "%.2f", "Longer history stabilizes glossy lighting but can leave trails. Minimum one frame.");
-                drawFloat(groupIndent, "Fast History Fraction", settings.m_fastHistoryFraction, 0.01f, 0.f, 1.f,
-                    "%.2f", "Share of each main history. One disables the separate fast history.");
+                drawFloat(groupIndent, "Diffuse Fast History (s)", settings.m_diffuseFastHistorySeconds, 0.01f, 0.f, maxFloat,
+                    "%.2f", "Tracks diffuse lighting changes. Limited to one frame minimum and the diffuse history maximum.");
+                drawFloat(groupIndent, "Specular Fast History (s)", settings.m_specularFastHistorySeconds, 0.01f, 0.f, maxFloat,
+                    "%.2f", "Tracks moving highlights. Limited to one frame minimum and the specular history maximum.");
                 drawFloat(groupIndent, "Fast History Clamp Sigma", settings.m_fastHistoryClampingSigmaScale, 0.05f, 1.f, 3.f,
                     "%.2f", "Lower values constrain the long history more tightly to the fast history.");
 
