@@ -88,16 +88,16 @@ namespace Spark::Render
                     const Math::Vector2Int inputSize = first ? renderSize : LevelSize(renderSize, level - 1);
                     const Math::Vector2Int size      = LevelSize(renderSize, level);
 
-                    auto s = p.Scope();
-                    s.ReadImage(input).BindIndex(RHI::InputName("inputIndex"));
-                    s.WriteImage(LevelName(level)).BindIndex(RHI::InputName("outputIndex"));
-                    s.Constant(RHI::InputName("inputInvSize"), Math::Vector2(
+                    auto scope = p.Scope();
+                    scope.ReadImage(input).BindIndex(RHI::InputName("inputIndex"));
+                    scope.WriteImage(LevelName(level)).BindIndex(RHI::InputName("outputIndex"));
+                    scope.Constant(RHI::InputName("inputInvSize"), Math::Vector2(
                         1.0f / static_cast<float>(inputSize.x), 1.0f / static_cast<float>(inputSize.y)));
-                    s.Constant(RHI::InputName("outputSize"), eastl::array<uint32_t, 2>{
+                    scope.Constant(RHI::InputName("outputSize"), eastl::array<uint32_t, 2>{
                         static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y) });
-                    s.Sampler(RHI::InputName("g_LinearSampler"), linearClamp);
-                    s.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
-                    s.Close();
+                    scope.Sampler(RHI::InputName("g_LinearSampler"), linearClamp);
+                    scope.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
+                    scope.Close();
                 }
             })
             .Finalize()

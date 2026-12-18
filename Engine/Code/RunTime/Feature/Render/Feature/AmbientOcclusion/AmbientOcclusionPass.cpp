@@ -85,15 +85,15 @@ namespace Spark::Render
             return true;
         }
 
-        void SetFrameInputs(ComputeScope& s, const FrameInputs& in)
+        void SetFrameInputs(ComputeScope& scope, const FrameInputs& in)
         {
-            s.Constant(RHI::InputName("viewIndex"), in.m_viewIndex);
-            s.Constant(RHI::InputName("temporalNoise"), in.m_temporalNoise);
-            s.Constant(RHI::InputName("tanHalfFov"), in.m_tanHalfFov);
-            s.Constant(RHI::InputName("effectRadius"), in.m_radius);
-            s.Constant(RHI::InputName("intensity"), in.m_intensity);
+            scope.Constant(RHI::InputName("viewIndex"), in.m_viewIndex);
+            scope.Constant(RHI::InputName("temporalNoise"), in.m_temporalNoise);
+            scope.Constant(RHI::InputName("tanHalfFov"), in.m_tanHalfFov);
+            scope.Constant(RHI::InputName("effectRadius"), in.m_radius);
+            scope.Constant(RHI::InputName("intensity"), in.m_intensity);
             // GatherRed and explicit mips only: nothing may be interpolated between depths.
-            s.Sampler(RHI::InputName("g_PointSampler"),
+            scope.Sampler(RHI::InputName("g_PointSampler"),
                 RHI::SamplerState::Create(RHI::FilterMode::Point, RHI::FilterMode::Point, RHI::AddressMode::Clamp));
         }
 
@@ -149,10 +149,10 @@ namespace Spark::Render
                 desc.m_mipLevels = static_cast<uint16_t>(kDepthMipCount);
                 p.CreateImage(DepthChainName(), desc);
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                SetFrameInputs(s, inputs);
-                s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                SetFrameInputs(scope, inputs);
+                scope.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
                     .BindIndex(RHI::InputName("sceneDepthIndex"));
 
                 // All five mips are written by the one dispatch, each through a view of its own.
@@ -162,12 +162,12 @@ namespace Spark::Render
                 {
                     const RHI::ImageViewDescriptor view = RHI::ImageViewDescriptor::Create(
                         RHI::Format::Unknown, static_cast<uint16_t>(mip), static_cast<uint16_t>(mip));
-                    s.WriteImage(DepthChainName()).View(view).BindIndex(RHI::InputName(s_outputs[mip]));
+                    scope.WriteImage(DepthChainName()).View(view).BindIndex(RHI::InputName(s_outputs[mip]));
                 }
 
                 // A thread converts 2x2 pixels.
-                s.Dispatch(static_cast<uint32_t>(size.x + 1) / 2, static_cast<uint32_t>(size.y + 1) / 2);
-                s.Close();
+                scope.Dispatch(static_cast<uint32_t>(size.x + 1) / 2, static_cast<uint32_t>(size.y + 1) / 2);
+                scope.Close();
             })
             .Finalize()
         ;
@@ -188,16 +188,16 @@ namespace Spark::Render
                 p.CreateImage(WorkingTermName(), FullSizeImage(size));
                 p.CreateImage(EdgesName(), FullSizeImage(size));
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                SetFrameInputs(s, inputs);
-                s.ReadImage(DepthChainName()).BindIndex(RHI::InputName("depthIndex"));
-                s.ReadImage(RHI::AttachmentId("GBufferNormal")).BindIndex(RHI::InputName("normalIndex"));
-                s.WriteImage(WorkingTermName()).BindIndex(RHI::InputName("outTermIndex"));
-                s.WriteImage(EdgesName()).BindIndex(RHI::InputName("outEdgesIndex"));
-                s.Constant(RHI::InputName("sliceCount"), inputs.m_sliceCount);
-                s.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
-                s.Close();
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                SetFrameInputs(scope, inputs);
+                scope.ReadImage(DepthChainName()).BindIndex(RHI::InputName("depthIndex"));
+                scope.ReadImage(RHI::AttachmentId("GBufferNormal")).BindIndex(RHI::InputName("normalIndex"));
+                scope.WriteImage(WorkingTermName()).BindIndex(RHI::InputName("outTermIndex"));
+                scope.WriteImage(EdgesName()).BindIndex(RHI::InputName("outEdgesIndex"));
+                scope.Constant(RHI::InputName("sliceCount"), inputs.m_sliceCount);
+                scope.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
+                scope.Close();
             })
             .Finalize()
         ;
@@ -217,16 +217,16 @@ namespace Spark::Render
                 const Math::Vector2Int size = p.GetRenderSize();
                 p.CreateImage(SceneTextures::AmbientOcclusion::Name(), FullSizeImage(size));
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                SetFrameInputs(s, inputs);
-                s.ReadImage(WorkingTermName()).BindIndex(RHI::InputName("termIndex"));
-                s.ReadImage(EdgesName()).BindIndex(RHI::InputName("edgesIndex"));
-                s.WriteImage(SceneTextures::AmbientOcclusion::Name()).BindIndex(RHI::InputName("outputIndex"));
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                SetFrameInputs(scope, inputs);
+                scope.ReadImage(WorkingTermName()).BindIndex(RHI::InputName("termIndex"));
+                scope.ReadImage(EdgesName()).BindIndex(RHI::InputName("edgesIndex"));
+                scope.WriteImage(SceneTextures::AmbientOcclusion::Name()).BindIndex(RHI::InputName("outputIndex"));
 
                 // A thread denoises two horizontal pixels.
-                s.Dispatch(static_cast<uint32_t>(size.x + 1) / 2, static_cast<uint32_t>(size.y));
-                s.Close();
+                scope.Dispatch(static_cast<uint32_t>(size.x + 1) / 2, static_cast<uint32_t>(size.y));
+                scope.Close();
             })
             .Finalize()
         ;

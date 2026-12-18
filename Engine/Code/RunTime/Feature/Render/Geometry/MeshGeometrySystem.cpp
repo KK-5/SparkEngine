@@ -137,14 +137,14 @@ namespace Spark::Render
                 p.Import(StagingName, m_staging.GetResource());
                 p.Import(PoolName, m_poolResource);
 
-                auto s = p.Scope();
-                const Attachment source      = s.CopySource(StagingName);
-                const Attachment destination = s.CopyDestination(PoolName);
+                auto scope = p.Scope();
+                const Attachment source      = scope.CopySource(StagingName);
+                const Attachment destination = scope.CopyDestination(PoolName);
                 for (const Copy& copy : m_copies)
                 {
-                    s.CopyBuffer(source, copy.m_stagingOffset, destination, copy.m_poolOffset, copy.m_byteCount);
+                    scope.CopyBuffer(source, copy.m_stagingOffset, destination, copy.m_poolOffset, copy.m_byteCount);
                 }
-                s.Close();
+                scope.Close();
             })
             .Finalize();
     }

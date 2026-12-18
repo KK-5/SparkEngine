@@ -81,15 +81,15 @@ namespace Spark::Render
                 uint32_t m_viewOrdinal    = 0;
                 uint32_t m_viewIndex      = 0;
             };
-            auto setConstants = [&](ComputeScope& s, const ScopeConstants& constants)
+            auto setConstants = [&](ComputeScope& scope, const ScopeConstants& constants)
             {
-                s.Constant(RHI::InputName("isClearCount"), constants.m_isClearCount);
-                s.Constant(RHI::InputName("instanceCount"), constants.m_instanceCount);
-                s.Constant(RHI::InputName("drawMaskBit"), drawMaskBit);
-                s.Constant(RHI::InputName("viewCapacity"), layout.m_viewCapacity);
-                s.Constant(RHI::InputName("viewFirstEntry"), constants.m_viewFirstEntry);
-                s.Constant(RHI::InputName("viewOrdinal"), constants.m_viewOrdinal);
-                s.Constant(RHI::InputName("viewIndex"), constants.m_viewIndex);
+                scope.Constant(RHI::InputName("isClearCount"), constants.m_isClearCount);
+                scope.Constant(RHI::InputName("instanceCount"), constants.m_instanceCount);
+                scope.Constant(RHI::InputName("drawMaskBit"), drawMaskBit);
+                scope.Constant(RHI::InputName("viewCapacity"), layout.m_viewCapacity);
+                scope.Constant(RHI::InputName("viewFirstEntry"), constants.m_viewFirstEntry);
+                scope.Constant(RHI::InputName("viewOrdinal"), constants.m_viewOrdinal);
+                scope.Constant(RHI::InputName("viewIndex"), constants.m_viewIndex);
             };
 
             // A transient buffer holds what its memory held before, and the counts are added
@@ -98,11 +98,11 @@ namespace Spark::Render
                 ScopeConstants constants;
                 constants.m_isClearCount = 1;
 
-                auto s = p.Scope();
-                s.WriteBuffer(countName).View(countView).Bind(countInput);
-                setConstants(s, constants);
-                s.Dispatch(layout.m_viewCapacity);
-                s.Close();
+                auto scope = p.Scope();
+                scope.WriteBuffer(countName).View(countView).Bind(countInput);
+                setConstants(scope, constants);
+                scope.Dispatch(layout.m_viewCapacity);
+                scope.Close();
             }
 
             // With no view the buffers are still written once, with no instance to go through:
@@ -119,22 +119,22 @@ namespace Spark::Render
                     constants.m_viewIndex     = layout.m_views[viewOrdinal].m_viewIndex;
                 }
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
                 if (hasInstances)
                 {
-                    s.ReadBuffer(idsName).View(idsView).Bind(idsInput);
+                    scope.ReadBuffer(idsName).View(idsView).Bind(idsInput);
                     // Through the shared bindings.
-                    s.ReadBuffer(instancesPoolName);
-                    s.ReadBuffer(geometriesPoolName);
+                    scope.ReadBuffer(instancesPoolName);
+                    scope.ReadBuffer(geometriesPoolName);
                 }
-                s.ReadWriteBuffer(countName).View(countView).Bind(countInput);
-                s.WriteBuffer(instancesName).View(instancesView).Bind(instancesInput);
-                setConstants(s, constants);
+                scope.ReadWriteBuffer(countName).View(countView).Bind(countInput);
+                scope.WriteBuffer(instancesName).View(instancesView).Bind(instancesInput);
+                setConstants(scope, constants);
                 // One thread with no instance: a dispatch of no group is a debug layer warning,
                 // and a thread past instanceCount writes nothing.
-                s.Dispatch(eastl::max(constants.m_instanceCount, 1u));
-                s.Close();
+                scope.Dispatch(eastl::max(constants.m_instanceCount, 1u));
+                scope.Close();
             }
         }
     }

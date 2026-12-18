@@ -103,9 +103,9 @@ namespace Spark::Render
                 p.ImportShared<ViewBufferTag>(RHI::AttachmentId("Views"));
                 p.ImportSharedSet<MaterialTextureTag>(RHI::AttachmentId("MaterialTextures"));
                 const auto size = p.GetRenderSize();
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.ReadSet(RHI::AttachmentId("MaterialTextures")).Stage(RHI::AttachmentStage::FragmentShader);
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.ReadSet(RHI::AttachmentId("MaterialTextures")).Stage(RHI::AttachmentStage::FragmentShader);
 
                 // Transient GBuffer color target: cleared + stored, and shader-readable
                 // so the deferred lighting pass can sample it. Numbered in the order declared.
@@ -119,7 +119,7 @@ namespace Spark::Render
                     clear.m_clearValue  = clearValue;
                     clear.m_loadAction  = RHI::AttachmentLoadAction::Clear;
                     clear.m_storeAction = RHI::AttachmentStoreAction::Store;
-                    s.RenderTarget(RHI::AttachmentId(name), clear);
+                    scope.RenderTarget(RHI::AttachmentId(name), clear);
                 };
 
                 // This pass owns SceneColor: it is the first to produce scene radiance
@@ -154,11 +154,11 @@ namespace Spark::Render
                 // READ_ONLY_DEPTH DSV, so with the Equal / no-write state this pass never
                 // modifies depth. Stencil actions default to None (D32_FLOAT has no stencil
                 // plane), keeping the DSV in DEPTH_READ.
-                s.DepthRead(RHI::AttachmentId("SceneDepth"));
+                scope.DepthRead(RHI::AttachmentId("SceneDepth"));
 
                 // Constant material sampler. Change-detected, so this per-frame
                 // set is a no-op after the first bind.
-                s.Sampler(RHI::InputName("g_MatSampler"),
+                scope.Sampler(RHI::InputName("g_MatSampler"),
                     RHI::SamplerState::CreateAnisotropic(16, RHI::AddressMode::Wrap));
 
                 // Until they all exist nothing of the scene is drawn, but the targets are still cleared.
@@ -169,15 +169,15 @@ namespace Spark::Render
                 {
                     // The pool is the first vertex stream and the indices, the instance IDs the
                     // second. Every mesh's indices are 32 bit: the model loader writes no other.
-                    const Attachment geometry   = s.InputAssembly(RHI::AttachmentId("MeshGeometry"));
-                    const Attachment vertices[] = { geometry, s.InputAssembly(RHI::AttachmentId("InstanceIDs")) };
+                    const Attachment geometry   = scope.InputAssembly(RHI::AttachmentId("MeshGeometry"));
+                    const Attachment vertices[] = { geometry, scope.InputAssembly(RHI::AttachmentId("InstanceIDs")) };
                     // Through the shared binding, by the stages their inputs declare.
-                    s.ReadBuffer(RHI::AttachmentId("Instances"));
-                    s.ReadBuffer(RHI::AttachmentId("Materials"));
-                    s.DrawIndirect(InstanceLists::GBuffer::DrawArgumentsName(), InstanceLists::GBuffer::DrawCountName(),
+                    scope.ReadBuffer(RHI::AttachmentId("Instances"));
+                    scope.ReadBuffer(RHI::AttachmentId("Materials"));
+                    scope.DrawIndirect(InstanceLists::GBuffer::DrawArgumentsName(), InstanceLists::GBuffer::DrawCountName(),
                         vertices, IndexStream{ geometry, RHI::IndexFormat::UINT32 });
                 }
-                s.Close();
+                scope.Close();
             })
             .Finalize()
         ;

@@ -93,32 +93,32 @@ namespace Spark::Render
                 clear.m_loadAction  = RHI::AttachmentLoadAction::Clear;
                 clear.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.RenderTarget(PostProcess::TemporalAAName(), clear);
-                s.ReadPreviousImage(PostProcess::TemporalAAName())
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.RenderTarget(PostProcess::TemporalAAName(), clear);
+                scope.ReadPreviousImage(PostProcess::TemporalAAName())
                     .Bind(RHI::InputName("g_History"))
                     .BindValid(RHI::InputName("g_TemporalAAHistoryValid"));
-                s.ReadPreviousImage(RHI::AttachmentId("SceneDepth"))
+                scope.ReadPreviousImage(RHI::AttachmentId("SceneDepth"))
                     .Format(RHI::Format::R32_FLOAT)
                     .Bind(RHI::InputName("g_PreviousDepth"))
                     .BindValid(RHI::InputName("g_PreviousDepthValid"));
-                s.ReadImage(RHI::AttachmentId("SceneColor")).Bind(RHI::InputName("g_SceneColor"));
-                s.ReadImage(RHI::AttachmentId("ResolvedVelocity")).Bind(RHI::InputName("g_Velocity"));
+                scope.ReadImage(RHI::AttachmentId("SceneColor")).Bind(RHI::InputName("g_SceneColor"));
+                scope.ReadImage(RHI::AttachmentId("ResolvedVelocity")).Bind(RHI::InputName("g_Velocity"));
                 // Same R32_FLOAT shader-read view over the typeless depth as LightingPass.
-                s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName("g_Depth"));
+                scope.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName("g_Depth"));
 
-                s.Sampler(RHI::InputName("g_LinearSampler"),
+                scope.Sampler(RHI::InputName("g_LinearSampler"),
                     RHI::SamplerState::Create(RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
 
-                s.Constant(RHI::InputName("g_TemporalAAMinVarianceGamma"), settings->m_minVarianceGamma);
-                s.Constant(RHI::InputName("g_TemporalAAMaxVarianceGamma"), settings->m_maxVarianceGamma);
-                s.Constant(RHI::InputName("g_TemporalAAMotionRejectionPixels"), settings->m_motionRejectionPixels);
-                s.Constant(RHI::InputName("g_TemporalAADepthRejectionBias"), settings->m_depthRejectionBias);
-                s.Constant(RHI::InputName("g_ResetColorHistory"), settings->m_resetColorHistory ? 1u : 0u);
+                scope.Constant(RHI::InputName("g_TemporalAAMinVarianceGamma"), settings->m_minVarianceGamma);
+                scope.Constant(RHI::InputName("g_TemporalAAMaxVarianceGamma"), settings->m_maxVarianceGamma);
+                scope.Constant(RHI::InputName("g_TemporalAAMotionRejectionPixels"), settings->m_motionRejectionPixels);
+                scope.Constant(RHI::InputName("g_TemporalAADepthRejectionBias"), settings->m_depthRejectionBias);
+                scope.Constant(RHI::InputName("g_ResetColorHistory"), settings->m_resetColorHistory ? 1u : 0u);
 
-                s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
-                s.Close();
+                scope.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
+                scope.Close();
             })
             .Finalize()
         ;

@@ -146,20 +146,20 @@ namespace Spark::Render
 
                 const uint32_t elementWords = updates.GetElementSize() / sizeof(uint32_t);
 
-                auto s = p.Scope();
-                s.ReadBuffer(updatesName)
+                auto scope = p.Scope();
+                scope.ReadBuffer(updatesName)
                     .View(RHI::BufferViewDescriptor::CreateRaw(0, static_cast<uint32_t>(updates.GetByteCount())))
                     .Bind(RHI::InputName("g_Updates"));
                 // Read too: the records not updated stay.
-                s.ReadWriteBuffer(materialsName)
+                scope.ReadWriteBuffer(materialsName)
                     .View(RHI::BufferViewDescriptor::CreateRaw(0, static_cast<uint32_t>(m_materials.GetByteCount())))
                     .Bind(RHI::InputName("g_Elements"));
-                s.Constant(RHI::InputName("updateCount"), updateCount);
-                s.Constant(RHI::InputName("elementWords"), elementWords);
-                s.Constant(RHI::InputName("indicesOffset"), static_cast<uint32_t>(updates.GetIndicesOffset()));
-                s.Constant(RHI::InputName("elementsOffset"), static_cast<uint32_t>(updates.GetElementsOffset()));
-                s.Dispatch(updateCount * elementWords);
-                s.Close();
+                scope.Constant(RHI::InputName("updateCount"), updateCount);
+                scope.Constant(RHI::InputName("elementWords"), elementWords);
+                scope.Constant(RHI::InputName("indicesOffset"), static_cast<uint32_t>(updates.GetIndicesOffset()));
+                scope.Constant(RHI::InputName("elementsOffset"), static_cast<uint32_t>(updates.GetElementsOffset()));
+                scope.Dispatch(updateCount * elementWords);
+                scope.Close();
             })
             .Finalize();
     }

@@ -117,13 +117,13 @@ namespace Spark::Render
                 clear.m_loadAction  = RHI::AttachmentLoadAction::Clear;
                 clear.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                auto s = p.Scope();
+                auto scope = p.Scope();
                 if (hasViewShadowMaps)
                 {
-                    s.ReadBuffer(RHI::AttachmentId("SceneViewShadowMaps"));
+                    scope.ReadBuffer(RHI::AttachmentId("SceneViewShadowMaps"));
                 }
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.DepthWrite(RHI::AttachmentId("ShadowMaps"), clear).View(ShadowMapView(RHI::Format::Unknown));
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.DepthWrite(RHI::AttachmentId("ShadowMaps"), clear).View(ShadowMapView(RHI::Format::Unknown));
                 // Until they all exist nothing of the scene is drawn, but the shadow maps are still cleared.
                 if (p.Import<MeshGeometryPoolTag>(RHI::AttachmentId("MeshGeometry"))
                     && p.Import<InstanceIDBufferTag>(RHI::AttachmentId("InstanceIDs"))
@@ -131,14 +131,14 @@ namespace Spark::Render
                 {
                     // The pool is the first vertex stream and the indices, the instance IDs the
                     // second. Every mesh's indices are 32 bit: the model loader writes no other.
-                    const Attachment geometry   = s.InputAssembly(RHI::AttachmentId("MeshGeometry"));
-                    const Attachment vertices[] = { geometry, s.InputAssembly(RHI::AttachmentId("InstanceIDs")) };
+                    const Attachment geometry   = scope.InputAssembly(RHI::AttachmentId("MeshGeometry"));
+                    const Attachment vertices[] = { geometry, scope.InputAssembly(RHI::AttachmentId("InstanceIDs")) };
                     // Through the shared binding, by the stages its input declares.
-                    s.ReadBuffer(RHI::AttachmentId("Instances"));
-                    s.DrawIndirect(InstanceLists::Shadow::DrawArgumentsName(), InstanceLists::Shadow::DrawCountName(),
+                    scope.ReadBuffer(RHI::AttachmentId("Instances"));
+                    scope.DrawIndirect(InstanceLists::Shadow::DrawArgumentsName(), InstanceLists::Shadow::DrawCountName(),
                         vertices, IndexStream{ geometry, RHI::IndexFormat::UINT32 });
                 }
-                s.Close();
+                scope.Close();
             })
             .Finalize();
     }

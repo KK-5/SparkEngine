@@ -77,14 +77,14 @@ namespace Spark::Render
                     const Math::Vector2Int size = HZB::MipSize(renderSize, mip);
                     Math::Vector2Int       inputSize;
 
-                    auto s = p.Scope();
+                    auto scope = p.Scope();
                     if (mip == 0)
                     {
                         // Both chains start from the scene depth: one access per index.
                         const RHI::AttachmentId sceneDepth("SceneDepth");
                         inputSize = renderSize;
-                        s.ReadImage(sceneDepth).Format(RHI::Format::R32_FLOAT).BindIndex(closestInput);
-                        s.ReadImage(sceneDepth).Format(RHI::Format::R32_FLOAT).BindIndex(furthestInput);
+                        scope.ReadImage(sceneDepth).Format(RHI::Format::R32_FLOAT).BindIndex(closestInput);
+                        scope.ReadImage(sceneDepth).Format(RHI::Format::R32_FLOAT).BindIndex(furthestInput);
                     }
                     else
                     {
@@ -92,21 +92,21 @@ namespace Spark::Render
                         const RHI::ImageViewDescriptor inputView =
                             RHI::ImageViewDescriptor::Create(RHI::Format::Unknown, above, above);
                         inputSize = HZB::MipSize(renderSize, mip - 1);
-                        s.ReadImage(HZB::ClosestName()).View(inputView).BindIndex(closestInput);
-                        s.ReadImage(HZB::FurthestName()).View(inputView).BindIndex(furthestInput);
+                        scope.ReadImage(HZB::ClosestName()).View(inputView).BindIndex(closestInput);
+                        scope.ReadImage(HZB::FurthestName()).View(inputView).BindIndex(furthestInput);
                     }
 
                     const RHI::ImageViewDescriptor outputView = RHI::ImageViewDescriptor::Create(
                         RHI::Format::Unknown, static_cast<uint16_t>(mip), static_cast<uint16_t>(mip));
-                    s.WriteImage(HZB::ClosestName()).View(outputView).BindIndex(RHI::InputName("closestOutputIndex"));
-                    s.WriteImage(HZB::FurthestName()).View(outputView).BindIndex(RHI::InputName("furthestOutputIndex"));
+                    scope.WriteImage(HZB::ClosestName()).View(outputView).BindIndex(RHI::InputName("closestOutputIndex"));
+                    scope.WriteImage(HZB::FurthestName()).View(outputView).BindIndex(RHI::InputName("furthestOutputIndex"));
 
-                    s.Constant(RHI::InputName("inputSize"), eastl::array<uint32_t, 2>{
+                    scope.Constant(RHI::InputName("inputSize"), eastl::array<uint32_t, 2>{
                         static_cast<uint32_t>(inputSize.x), static_cast<uint32_t>(inputSize.y) });
-                    s.Constant(RHI::InputName("outputSize"), eastl::array<uint32_t, 2>{
+                    scope.Constant(RHI::InputName("outputSize"), eastl::array<uint32_t, 2>{
                         static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y) });
-                    s.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
-                    s.Close();
+                    scope.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
+                    scope.Close();
                 }
             })
             .Finalize()

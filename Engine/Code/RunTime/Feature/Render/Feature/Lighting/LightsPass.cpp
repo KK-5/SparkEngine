@@ -125,37 +125,37 @@ namespace Spark::Render
                 load.m_loadAction  = RHI::AttachmentLoadAction::Load;
                 load.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                auto s = p.Scope();
+                auto scope = p.Scope();
                 if (hasLights)
                 {
-                    s.ReadBuffer(RHI::AttachmentId("SceneLights"));
+                    scope.ReadBuffer(RHI::AttachmentId("SceneLights"));
                 }
                 if (hasShadowViews)
                 {
-                    s.ReadBuffer(RHI::AttachmentId("SceneShadowViews"));
+                    scope.ReadBuffer(RHI::AttachmentId("SceneShadowViews"));
                 }
                 if (hasLtc1)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneLTC1"));
+                    scope.ReadImage(RHI::AttachmentId("SceneLTC1"));
                 }
                 if (hasLtc2)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneLTC2"));
+                    scope.ReadImage(RHI::AttachmentId("SceneLTC2"));
                 }
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.RenderTarget(RHI::AttachmentId("SceneColor"), load);
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.RenderTarget(RHI::AttachmentId("SceneColor"), load);
                 for (const auto& tex : s_gbufferTextures)
                 {
-                    s.ReadImage(RHI::AttachmentId(tex.m_name)).Bind(RHI::InputName(tex.m_input));
+                    scope.ReadImage(RHI::AttachmentId(tex.m_name)).Bind(RHI::InputName(tex.m_input));
                 }
-                s.ReadImage(RHI::AttachmentId(s_depthName)).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName(s_depthInput));
+                scope.ReadImage(RHI::AttachmentId(s_depthName)).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName(s_depthInput));
 
                 // Also the read-only depth-stencil attachment, so the rasterizer depth-tests against
                 // it and culls sky pixels before the PS. The compiler folds both accesses into one
                 // DepthStencilRead | ShaderSampledRead barrier.
-                s.DepthRead(RHI::AttachmentId(s_depthName));
+                scope.DepthRead(RHI::AttachmentId(s_depthName));
 
-                s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
+                scope.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
 
                 // Only once ShadowProjectionPass has produced it: before the atlas exists there is
                 // no mask, and ShadowViewSystem grants no tiles then, so every m_shadowMaskIndex
@@ -165,9 +165,9 @@ namespace Spark::Render
                 {
                     RHI::ImageViewDescriptor maskView;
                     maskView.m_isArray = 1;
-                    s.ReadImage(RHI::AttachmentId(s_maskName)).View(maskView).Bind(RHI::InputName(s_maskInput));
+                    scope.ReadImage(RHI::AttachmentId(s_maskName)).View(maskView).Bind(RHI::InputName(s_maskInput));
                 }
-                s.Close();
+                scope.Close();
             })
             .Finalize()
         ;

@@ -56,10 +56,10 @@ namespace Spark::Render
                 clear.m_storeAction = RHI::AttachmentStoreAction::Store;
                 clear.m_clearValue  = RHI::ClearValue::CreateVector4Float(0.f, 0.f, 0.f, 1.f);
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.RenderTarget(RHI::AttachmentId("SwapChain"), clear);
-                s.ReadImage(PostProcess::SceneColorName(rhiContext)).Bind(RHI::InputName("g_SceneColor"));
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.RenderTarget(RHI::AttachmentId("SwapChain"), clear);
+                scope.ReadImage(PostProcess::SceneColorName(rhiContext)).Bind(RHI::InputName("g_SceneColor"));
 
                 // lerp(scene, glow, intensity): the light the glow scatters is taken from the
                 // scene, not added to it.
@@ -69,24 +69,24 @@ namespace Spark::Render
                 {
                     sceneWeight = 1.0f - bloom->m_intensity;
                     bloomWeight = bloom->m_intensity * PostProcess::BloomScale(p.GetRenderSize());
-                    s.ReadImage(PostProcess::BloomName()).Bind(RHI::InputName("g_Bloom"));
+                    scope.ReadImage(PostProcess::BloomName()).Bind(RHI::InputName("g_Bloom"));
                 }
-                s.Constant(RHI::InputName("g_SceneWeight"), sceneWeight);
-                s.Constant(RHI::InputName("g_BloomWeight"), bloomWeight);
+                scope.Constant(RHI::InputName("g_SceneWeight"), sceneWeight);
+                scope.Constant(RHI::InputName("g_BloomWeight"), bloomWeight);
 
                 // AgX graded by the look while the view has one; otherwise Reinhard, and the look
                 // is unused.
                 const ViewTonemap* tonemap = FindMainViewComponent<ViewTonemap>(rhiContext);
                 const ViewTonemap look = tonemap != nullptr ? *tonemap : ViewTonemap{};
-                s.Constant(RHI::InputName("g_TonemapEnabled"), tonemap != nullptr ? 1u : 0u);
-                s.Constant(RHI::InputName("g_LookContrast"), look.m_contrast);
-                s.Constant(RHI::InputName("g_LookSaturation"), look.m_saturation);
-                s.Constant(RHI::InputName("g_LookGreyscale"), look.m_greyscale ? 1u : 0u);
+                scope.Constant(RHI::InputName("g_TonemapEnabled"), tonemap != nullptr ? 1u : 0u);
+                scope.Constant(RHI::InputName("g_LookContrast"), look.m_contrast);
+                scope.Constant(RHI::InputName("g_LookSaturation"), look.m_saturation);
+                scope.Constant(RHI::InputName("g_LookGreyscale"), look.m_greyscale ? 1u : 0u);
 
-                s.Sampler(RHI::InputName("g_LinearSampler"),
+                scope.Sampler(RHI::InputName("g_LinearSampler"),
                     RHI::SamplerState::Create(RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
-                s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
-                s.Close();
+                scope.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
+                scope.Close();
             })
             .Finalize()
         ;

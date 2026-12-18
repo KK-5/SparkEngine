@@ -107,21 +107,21 @@ namespace Spark::Render
                                       && p.Import<InstanceIDBufferTag>(RHI::AttachmentId("InstanceIDs"))
                                       && p.ImportShared<InstancePoolTag>(RHI::AttachmentId("Instances"));
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.DepthWrite(RHI::AttachmentId("SceneDepth"), clear);
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.DepthWrite(RHI::AttachmentId("SceneDepth"), clear);
                 if (hasGeometry)
                 {
                     // The pool is the first vertex stream and the indices, the instance IDs the
                     // second. Every mesh's indices are 32 bit: the model loader writes no other.
-                    const Attachment geometry   = s.InputAssembly(RHI::AttachmentId("MeshGeometry"));
-                    const Attachment vertices[] = { geometry, s.InputAssembly(RHI::AttachmentId("InstanceIDs")) };
+                    const Attachment geometry   = scope.InputAssembly(RHI::AttachmentId("MeshGeometry"));
+                    const Attachment vertices[] = { geometry, scope.InputAssembly(RHI::AttachmentId("InstanceIDs")) };
                     // Through the shared binding, by the stages its input declares.
-                    s.ReadBuffer(RHI::AttachmentId("Instances"));
-                    s.DrawIndirect(InstanceLists::DepthPre::DrawArgumentsName(), InstanceLists::DepthPre::DrawCountName(),
+                    scope.ReadBuffer(RHI::AttachmentId("Instances"));
+                    scope.DrawIndirect(InstanceLists::DepthPre::DrawArgumentsName(), InstanceLists::DepthPre::DrawCountName(),
                         vertices, IndexStream{ geometry, RHI::IndexFormat::UINT32 });
                 }
-                s.Close();
+                scope.Close();
             })
             .Finalize();
     }

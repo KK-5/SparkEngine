@@ -141,42 +141,42 @@ namespace Spark::Render
                 RHI::ImageViewDescriptor maskView;
                 maskView.m_isArray = 1;
 
-                auto s = p.Scope();
+                auto scope = p.Scope();
                 if (hasLights)
                 {
-                    s.ReadBuffer(RHI::AttachmentId("SceneLights"));
+                    scope.ReadBuffer(RHI::AttachmentId("SceneLights"));
                 }
                 if (hasShadowViews)
                 {
-                    s.ReadBuffer(RHI::AttachmentId("SceneShadowViews"));
+                    scope.ReadBuffer(RHI::AttachmentId("SceneShadowViews"));
                 }
                 if (hasLtc1)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneLTC1"));
+                    scope.ReadImage(RHI::AttachmentId("SceneLTC1"));
                 }
                 if (hasLtc2)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneLTC2"));
+                    scope.ReadImage(RHI::AttachmentId("SceneLTC2"));
                 }
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.RenderTarget(RHI::AttachmentId("ShadowMask"), clear).View(maskView);
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.RenderTarget(RHI::AttachmentId("ShadowMask"), clear).View(maskView);
 
                 // Both depth resources are typeless underneath, read as R32_FLOAT.
-                s.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
-                s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName("g_Depth"));
-                s.ReadImage(RHI::AttachmentId("ShadowMaps")).View(ShadowMapView(RHI::Format::R32_FLOAT))
+                scope.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
+                scope.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName("g_Depth"));
+                scope.ReadImage(RHI::AttachmentId("ShadowMaps")).View(ShadowMapView(RHI::Format::R32_FLOAT))
                     .Bind(RHI::InputName("g_ShadowMaps"));
 
-                s.Sampler(RHI::InputName("g_ShadowSampler"), ShadowMapSampler());
+                scope.Sampler(RHI::InputName("g_ShadowSampler"), ShadowMapSampler());
 
                 // The read and its binding both come from the TLAS's published usage; the
                 // declaration also orders the build before this pass.
                 if (hasScene)
                 {
-                    s.ReadAccelerationStructure(storage);
+                    scope.ReadAccelerationStructure(storage);
                 }
                 // Readiness, not a switch: without a TLAS the shader must not trace a null one.
-                s.Constant(RHI::InputName("traceShadows"), hasScene ? 1u : 0u);
+                scope.Constant(RHI::InputName("traceShadows"), hasScene ? 1u : 0u);
 
                 // With no shadowed light there is no draw, but the mask still exists at one
                 // slice: it clears to 1, which already reads as fully lit, and keeping it bound
@@ -185,9 +185,9 @@ namespace Spark::Render
                 if (shadowedSlices > 0)
                 {
                     // Full-screen triangle, one instance per slice.
-                    s.Draw(RHI::DrawLinear(3, 0), shadowedSlices);
+                    scope.Draw(RHI::DrawLinear(3, 0), shadowedSlices);
                 }
-                s.Close();
+                scope.Close();
             })
             .Finalize()
         ;

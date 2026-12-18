@@ -153,16 +153,16 @@ namespace Spark::Render
                 }
                 p.Import(kResultName, m_resultResource);
 
-                auto s = p.Scope();
-                s.ReadAccelerationStructure(kSceneName);
-                s.WriteBuffer(kResultName)
+                auto scope = p.Scope();
+                scope.ReadAccelerationStructure(kSceneName);
+                scope.WriteBuffer(kResultName)
                     .View(RHI::BufferViewDescriptor::CreateStructured(0, 1, sizeof(uint32_t)))
                     .Bind(RHI::InputName("g_PickResult"));
-                s.Constant(RHI::InputName("origin"), Math::Vector4(m_request.m_origin, 1.0f));
-                s.Constant(RHI::InputName("direction"), Math::Vector4(m_request.m_direction, 0.0f));
-                s.Constant(RHI::InputName("maxDistance"), m_request.m_maxDistance);
-                s.Dispatch(1);
-                s.Close();
+                scope.Constant(RHI::InputName("origin"), Math::Vector4(m_request.m_origin, 1.0f));
+                scope.Constant(RHI::InputName("direction"), Math::Vector4(m_request.m_direction, 0.0f));
+                scope.Constant(RHI::InputName("maxDistance"), m_request.m_maxDistance);
+                scope.Dispatch(1);
+                scope.Close();
 
                 SetTraced();
             })
@@ -181,11 +181,11 @@ namespace Spark::Render
                 p.Import(kResultName, m_resultResource);
                 p.Import(kReadbackName, m_readbacks[m_index]);
 
-                auto s = p.Scope();
-                const Attachment source      = s.CopySource(kResultName);
-                const Attachment destination = s.CopyDestination(kReadbackName);
-                s.CopyBuffer(source, 0, destination, 0, kValueByteCount);
-                s.Close();
+                auto scope = p.Scope();
+                const Attachment source      = scope.CopySource(kResultName);
+                const Attachment destination = scope.CopyDestination(kReadbackName);
+                scope.CopyBuffer(source, 0, destination, 0, kValueByteCount);
+                scope.Close();
             })
             .Finalize()
         ;

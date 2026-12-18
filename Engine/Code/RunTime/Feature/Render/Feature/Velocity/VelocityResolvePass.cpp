@@ -90,15 +90,15 @@ namespace Spark::Render
                 clear.m_loadAction  = RHI::AttachmentLoadAction::Clear;
                 clear.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.RenderTarget(RHI::AttachmentId("ResolvedVelocity"), clear);
-                s.ReadImage(RHI::AttachmentId(s_velocitySlot)).Bind(RHI::InputName(s_velocityInput));
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.RenderTarget(RHI::AttachmentId("ResolvedVelocity"), clear);
+                scope.ReadImage(RHI::AttachmentId(s_velocitySlot)).Bind(RHI::InputName(s_velocityInput));
                 // Same R32_FLOAT shader-read view over the typeless depth as LightingPass.
-                s.ReadImage(RHI::AttachmentId(s_depthSlot)).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName(s_depthInput));
+                scope.ReadImage(RHI::AttachmentId(s_depthSlot)).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName(s_depthInput));
 
-                s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
-                s.Close();
+                scope.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
+                scope.Close();
             })
             .Finalize()
         ;

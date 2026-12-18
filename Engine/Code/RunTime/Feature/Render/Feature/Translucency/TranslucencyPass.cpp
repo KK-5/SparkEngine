@@ -108,36 +108,36 @@ namespace Spark::Render
                 load.m_loadAction  = RHI::AttachmentLoadAction::Load;
                 load.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                auto s = p.Scope();
+                auto scope = p.Scope();
                 if (hasLights)
                 {
-                    s.ReadBuffer(RHI::AttachmentId("SceneLights"));
+                    scope.ReadBuffer(RHI::AttachmentId("SceneLights"));
                 }
                 if (hasLtc1)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneLTC1"));
+                    scope.ReadImage(RHI::AttachmentId("SceneLTC1"));
                 }
                 if (hasLtc2)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneLTC2"));
+                    scope.ReadImage(RHI::AttachmentId("SceneLTC2"));
                 }
                 if (hasIrradiance)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneIrradiance"));
+                    scope.ReadImage(RHI::AttachmentId("SceneIrradiance"));
                 }
                 if (hasPrefiltered)
                 {
-                    s.ReadImage(RHI::AttachmentId("ScenePrefiltered"));
+                    scope.ReadImage(RHI::AttachmentId("ScenePrefiltered"));
                 }
                 if (hasBrdfLut)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneBRDFLut"));
+                    scope.ReadImage(RHI::AttachmentId("SceneBRDFLut"));
                 }
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.ReadSet(RHI::AttachmentId("MaterialTextures")).Stage(RHI::AttachmentStage::FragmentShader);
-                s.RenderTarget(RHI::AttachmentId("SceneColor"), load);
-                s.DepthRead(RHI::AttachmentId("SceneDepth"));
-                s.Sampler(RHI::InputName("g_MatSampler"),
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.ReadSet(RHI::AttachmentId("MaterialTextures")).Stage(RHI::AttachmentStage::FragmentShader);
+                scope.RenderTarget(RHI::AttachmentId("SceneColor"), load);
+                scope.DepthRead(RHI::AttachmentId("SceneDepth"));
+                scope.Sampler(RHI::InputName("g_MatSampler"),
                     RHI::SamplerState::CreateAnisotropic(16, RHI::AddressMode::Wrap));
 
                 // The list's draws, once DrawListCullingSystem has made their buffer and the
@@ -151,14 +151,14 @@ namespace Spark::Render
                 {
                     // The pool is the first vertex stream and the indices, the instance IDs the
                     // second. Every mesh's indices are 32 bit: the model loader writes no other.
-                    const Attachment geometry   = s.InputAssembly(RHI::AttachmentId("MeshGeometry"));
-                    const Attachment vertices[] = { geometry, s.InputAssembly(RHI::AttachmentId("InstanceIDs")) };
+                    const Attachment geometry   = scope.InputAssembly(RHI::AttachmentId("MeshGeometry"));
+                    const Attachment vertices[] = { geometry, scope.InputAssembly(RHI::AttachmentId("InstanceIDs")) };
                     // Through the shared binding, by the stages their inputs declare.
-                    s.ReadBuffer(RHI::AttachmentId("Instances"));
-                    s.ReadBuffer(RHI::AttachmentId("Materials"));
-                    s.DrawIndirect(arguments, vertices, IndexStream{ geometry, RHI::IndexFormat::UINT32 });
+                    scope.ReadBuffer(RHI::AttachmentId("Instances"));
+                    scope.ReadBuffer(RHI::AttachmentId("Materials"));
+                    scope.DrawIndirect(arguments, vertices, IndexStream{ geometry, RHI::IndexFormat::UINT32 });
                 }
-                s.Close();
+                scope.Close();
             })
             .Finalize()
         ;

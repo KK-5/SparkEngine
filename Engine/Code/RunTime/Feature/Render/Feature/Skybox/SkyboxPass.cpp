@@ -101,11 +101,11 @@ namespace Spark::Render
                 load.m_loadAction  = RHI::AttachmentLoadAction::Load;
                 load.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.RenderTarget(RHI::AttachmentId("SceneColor"), load);
-                s.DepthRead(RHI::AttachmentId("SceneDepth"));
-                s.Sampler(RHI::InputName("g_SkySampler"),
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.RenderTarget(RHI::AttachmentId("SceneColor"), load);
+                scope.DepthRead(RHI::AttachmentId("SceneDepth"));
+                scope.Sampler(RHI::InputName("g_SkySampler"),
                     RHI::SamplerState::Create(RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
 
                 // The active skybox cube, once it is ready. No cube -> nothing drawn, and
@@ -113,13 +113,13 @@ namespace Spark::Render
                 // skybox.
                 if (p.Import<ActiveSkyCubeTag>(RHI::AttachmentId("SkyCube")))
                 {
-                    s.ReadImage(RHI::AttachmentId("SkyCube"))
+                    scope.ReadImage(RHI::AttachmentId("SkyCube"))
                         .View(RHI::ImageViewDescriptor::CreateCubemap())
                         .Bind(RHI::InputName("g_SkyCube"));
 
-                    s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
+                    scope.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
                 }
-                s.Close();
+                scope.Close();
             })
             .Finalize()
         ;

@@ -71,37 +71,37 @@ namespace Spark::Render
                     static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y),
                     ScreenSpaceReflections::kFormat));
 
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.Constant(RHI::InputName("viewIndex"), viewIndex);
-                s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.Constant(RHI::InputName("viewIndex"), viewIndex);
+                scope.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
                     .Bind(RHI::InputName("g_Depth"));
-                s.ReadImage(HZB::ClosestName()).Bind(RHI::InputName("g_HZBClosest"));
-                s.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
-                s.ReadImage(RHI::AttachmentId("GBufferSurface")).Bind(RHI::InputName("g_GBufferSurface"));
-                s.ReadImage(RHI::AttachmentId("ResolvedVelocity")).Bind(RHI::InputName("g_Velocity"));
+                scope.ReadImage(HZB::ClosestName()).Bind(RHI::InputName("g_HZBClosest"));
+                scope.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
+                scope.ReadImage(RHI::AttachmentId("GBufferSurface")).Bind(RHI::InputName("g_GBufferSurface"));
+                scope.ReadImage(RHI::AttachmentId("ResolvedVelocity")).Bind(RHI::InputName("g_Velocity"));
                 // What a hit looked like: the finished image of last frame, which TemporalAAPass
                 // writes later in this one.
-                s.ReadPreviousImage(PostProcess::TemporalAAName())
+                scope.ReadPreviousImage(PostProcess::TemporalAAName())
                     .Bind(RHI::InputName("g_History"))
                     .BindValid(RHI::InputName("g_HistoryValid"));
                 // What stands in for it on a frame without one: the scene as lit so far, before
                 // ReflectionsPass and the sky are added to it.
-                s.ReadImage(RHI::AttachmentId("SceneColor")).Bind(RHI::InputName("g_SceneColor"));
-                s.WriteImage(ScreenSpaceReflections::Name()).Bind(RHI::InputName("g_Output"));
+                scope.ReadImage(RHI::AttachmentId("SceneColor")).Bind(RHI::InputName("g_SceneColor"));
+                scope.WriteImage(ScreenSpaceReflections::Name()).Bind(RHI::InputName("g_Output"));
 
-                s.Constant(RHI::InputName("g_HZBUvFactor"), HZB::UvFactor(size));
-                s.Constant(RHI::InputName("g_HZBSize"), eastl::array<uint32_t, 2>{
+                scope.Constant(RHI::InputName("g_HZBUvFactor"), HZB::UvFactor(size));
+                scope.Constant(RHI::InputName("g_HZBSize"), eastl::array<uint32_t, 2>{
                     static_cast<uint32_t>(hzbSize.x), static_cast<uint32_t>(hzbSize.y) });
-                s.Constant(RHI::InputName("g_HZBMipCount"), HZB::MipCount(size));
-                s.Constant(RHI::InputName("g_StepCountMax"), settings.m_maxSteps);
-                s.Constant(RHI::InputName("g_MaxRoughness"), settings.m_maxRoughness);
-                s.Constant(RHI::InputName("g_Intensity"), settings.m_intensity);
-                s.Sampler(RHI::InputName("g_LinearSampler"),
+                scope.Constant(RHI::InputName("g_HZBMipCount"), HZB::MipCount(size));
+                scope.Constant(RHI::InputName("g_StepCountMax"), settings.m_maxSteps);
+                scope.Constant(RHI::InputName("g_MaxRoughness"), settings.m_maxRoughness);
+                scope.Constant(RHI::InputName("g_Intensity"), settings.m_intensity);
+                scope.Sampler(RHI::InputName("g_LinearSampler"),
                     RHI::SamplerState::Create(RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
 
-                s.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
-                s.Close();
+                scope.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
+                scope.Close();
             })
             .Finalize()
         ;

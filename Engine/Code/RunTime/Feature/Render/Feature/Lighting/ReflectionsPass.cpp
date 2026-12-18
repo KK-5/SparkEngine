@@ -116,26 +116,26 @@ namespace Spark::Render
                 load.m_loadAction  = RHI::AttachmentLoadAction::Load;
                 load.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                auto s = p.Scope();
+                auto scope = p.Scope();
                 if (hasPrefiltered)
                 {
-                    s.ReadImage(RHI::AttachmentId("ScenePrefiltered"));
+                    scope.ReadImage(RHI::AttachmentId("ScenePrefiltered"));
                 }
                 if (hasBrdfLut)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneBRDFLut"));
+                    scope.ReadImage(RHI::AttachmentId("SceneBRDFLut"));
                 }
 
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.RenderTarget(RHI::AttachmentId("SceneColor"), load);
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.RenderTarget(RHI::AttachmentId("SceneColor"), load);
                 for (const auto& tex : s_gbufferTextures)
                 {
-                    s.ReadImage(RHI::AttachmentId(tex.m_name)).Bind(RHI::InputName(tex.m_input));
+                    scope.ReadImage(RHI::AttachmentId(tex.m_name)).Bind(RHI::InputName(tex.m_input));
                 }
-                s.ReadImage(RHI::AttachmentId(s_depthName)).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName(s_depthInput));
+                scope.ReadImage(RHI::AttachmentId(s_depthName)).Format(RHI::Format::R32_FLOAT).Bind(RHI::InputName(s_depthInput));
                 // Read-only depth-stencil attachment so the rasterizer depth-tests against it
                 // and culls sky pixels before the PS.
-                s.DepthRead(RHI::AttachmentId(s_depthName));
+                scope.DepthRead(RHI::AttachmentId(s_depthName));
 
                 // Screen-space ambient occlusion on the frames that have it; otherwise the
                 // shader is told not to read the texture.
@@ -143,9 +143,9 @@ namespace Spark::Render
                     *RHI::RHIExecuteContext::Current()) != RHI::NullHandle;
                 if (hasAmbientOcclusion)
                 {
-                    s.ReadImage(SceneTextures::AmbientOcclusion::Name()).Bind(RHI::InputName("g_AmbientOcclusion"));
+                    scope.ReadImage(SceneTextures::AmbientOcclusion::Name()).Bind(RHI::InputName("g_AmbientOcclusion"));
                 }
-                s.Constant(RHI::InputName("g_AmbientOcclusionEnabled"), hasAmbientOcclusion ? 1u : 0u);
+                scope.Constant(RHI::InputName("g_AmbientOcclusionEnabled"), hasAmbientOcclusion ? 1u : 0u);
 
                 // Likewise the traced reflections, which replace the environment's where a
                 // ray found something.
@@ -153,13 +153,13 @@ namespace Spark::Render
                     *RHI::RHIExecuteContext::Current()) != RHI::NullHandle;
                 if (hasScreenSpaceReflections)
                 {
-                    s.ReadImage(SceneTextures::ScreenSpaceReflections::Name())
+                    scope.ReadImage(SceneTextures::ScreenSpaceReflections::Name())
                         .Bind(RHI::InputName("g_ScreenSpaceReflections"));
                 }
-                s.Constant(RHI::InputName("g_ScreenSpaceReflectionsEnabled"), hasScreenSpaceReflections ? 1u : 0u);
+                scope.Constant(RHI::InputName("g_ScreenSpaceReflectionsEnabled"), hasScreenSpaceReflections ? 1u : 0u);
 
-                s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
-                s.Close();
+                scope.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
+                scope.Close();
             })
             .Finalize()
         ;

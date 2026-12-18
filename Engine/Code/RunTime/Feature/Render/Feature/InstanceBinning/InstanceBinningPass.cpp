@@ -124,16 +124,16 @@ namespace Spark::Render
                 uint32_t m_viewFirstCount  = 0;
                 uint32_t m_viewFirstRecord = 0;
             };
-            auto setConstants = [&](ComputeScope& s, const ScopeConstants& constants)
+            auto setConstants = [&](ComputeScope& scope, const ScopeConstants& constants)
             {
-                s.Constant(RHI::InputName("isClearCount"), constants.m_isClearCount);
-                s.Constant(RHI::InputName("countCapacity"), countCount);
-                s.Constant(RHI::InputName("indirectLayoutLength"), layout.m_tableLength);
-                s.Constant(RHI::InputName("entryCount"), constants.m_entryCount);
-                s.Constant(RHI::InputName("viewFirstEntry"), constants.m_viewFirstEntry);
-                s.Constant(RHI::InputName("viewOrdinal"), constants.m_viewOrdinal);
-                s.Constant(RHI::InputName("viewFirstCount"), constants.m_viewFirstCount);
-                s.Constant(RHI::InputName("viewFirstRecord"), constants.m_viewFirstRecord);
+                scope.Constant(RHI::InputName("isClearCount"), constants.m_isClearCount);
+                scope.Constant(RHI::InputName("countCapacity"), countCount);
+                scope.Constant(RHI::InputName("indirectLayoutLength"), layout.m_tableLength);
+                scope.Constant(RHI::InputName("entryCount"), constants.m_entryCount);
+                scope.Constant(RHI::InputName("viewFirstEntry"), constants.m_viewFirstEntry);
+                scope.Constant(RHI::InputName("viewOrdinal"), constants.m_viewOrdinal);
+                scope.Constant(RHI::InputName("viewFirstCount"), constants.m_viewFirstCount);
+                scope.Constant(RHI::InputName("viewFirstRecord"), constants.m_viewFirstRecord);
             };
 
             // A transient buffer holds what its memory held before, and the counts are added
@@ -142,11 +142,11 @@ namespace Spark::Render
                 ScopeConstants constants;
                 constants.m_isClearCount = 1;
 
-                auto s = p.Scope();
-                s.WriteBuffer(countName).View(countView).Bind(countInput);
-                setConstants(s, constants);
-                s.Dispatch(countCount);
-                s.Close();
+                auto scope = p.Scope();
+                scope.WriteBuffer(countName).View(countView).Bind(countInput);
+                setConstants(scope, constants);
+                scope.Dispatch(countCount);
+                scope.Close();
             }
 
             // With no view the buffers are still written once, with no entry to go through: the
@@ -161,19 +161,19 @@ namespace Spark::Render
                 constants.m_viewFirstCount  = viewOrdinal * layout.m_countsPerView;
                 constants.m_viewFirstRecord = viewOrdinal * layout.m_recordsPerView;
 
-                auto s = p.Scope();
+                auto scope = p.Scope();
                 if (hasInstances)
                 {
-                    s.ReadBuffer(idsName).View(idsView).Bind(idsInput);
+                    scope.ReadBuffer(idsName).View(idsView).Bind(idsInput);
                     // Through the shared bindings.
-                    s.ReadBuffer(instancesPoolName);
-                    s.ReadBuffer(geometriesPoolName);
+                    scope.ReadBuffer(instancesPoolName);
+                    scope.ReadBuffer(geometriesPoolName);
                 }
-                s.ReadBuffer(visible.m_instancesName).View(visibleInstancesView).Bind(visibleInstancesInput);
-                s.ReadBuffer(visible.m_countName).View(visibleCountView).Bind(visibleCountInput);
-                s.ReadBuffer(layoutName).View(layoutView).Bind(layoutInput);
-                ShaderAttachment count     = s.ReadWriteBuffer(countName).View(countView).Bind(countInput);
-                ShaderAttachment arguments = s.WriteBuffer(argumentsName).View(argumentsView).Bind(argumentsInput);
+                scope.ReadBuffer(visible.m_instancesName).View(visibleInstancesView).Bind(visibleInstancesInput);
+                scope.ReadBuffer(visible.m_countName).View(visibleCountView).Bind(visibleCountInput);
+                scope.ReadBuffer(layoutName).View(layoutView).Bind(layoutInput);
+                ShaderAttachment count     = scope.ReadWriteBuffer(countName).View(countView).Bind(countInput);
+                ShaderAttachment arguments = scope.WriteBuffer(argumentsName).View(argumentsView).Bind(argumentsInput);
                 if (viewOrdinal < viewCount)
                 {
                     const RHI::RHIHandle view = culling.m_views[viewOrdinal].m_view;
@@ -183,11 +183,11 @@ namespace Spark::Render
                     // A view sees at most every instance.
                     constants.m_entryCount = hasInstances ? culling.m_instanceCount : 0;
                 }
-                setConstants(s, constants);
+                setConstants(scope, constants);
                 // One thread with no entry: a dispatch of no group is a debug layer warning, and
                 // a thread past entryCount writes nothing.
-                s.Dispatch(eastl::max(constants.m_entryCount, 1u));
-                s.Close();
+                scope.Dispatch(eastl::max(constants.m_entryCount, 1u));
+                scope.Close();
             }
         }
     }

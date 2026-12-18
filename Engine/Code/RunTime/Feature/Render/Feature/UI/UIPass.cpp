@@ -52,10 +52,10 @@ namespace Spark::Render
                 // the views published above.
                 p.ImportSharedSet<UI::IconImageTag>(RHI::AttachmentId("Icons"));
 
-                auto s = p.Scope();
-                s.RenderTarget(RHI::AttachmentId("SwapChain"), load);
-                s.ReadSet(RHI::AttachmentId("Icons")).Stage(RHI::AttachmentStage::FragmentShader);
-                s.Close();
+                auto scope = p.Scope();
+                scope.RenderTarget(RHI::AttachmentId("SwapChain"), load);
+                scope.ReadSet(RHI::AttachmentId("Icons")).Stage(RHI::AttachmentStage::FragmentShader);
+                scope.Close();
             })
             .Execute([&renderUI](ExecuteWork& work, RenderGraphExecuter&)
             {

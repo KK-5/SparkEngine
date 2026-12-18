@@ -115,20 +115,20 @@ namespace Spark::Render
                 load.m_loadAction  = RHI::AttachmentLoadAction::Load;
                 load.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                auto s = p.Scope();
+                auto scope = p.Scope();
                 if (hasIrradiance)
                 {
-                    s.ReadImage(RHI::AttachmentId("SceneIrradiance"));
+                    scope.ReadImage(RHI::AttachmentId("SceneIrradiance"));
                 }
-                s.ReadBuffer(RHI::AttachmentId("Views"));
-                s.RenderTarget(RHI::AttachmentId("SceneColor"), load);
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
+                scope.RenderTarget(RHI::AttachmentId("SceneColor"), load);
                 for (const auto& tex : s_gbufferTextures)
                 {
-                    s.ReadImage(RHI::AttachmentId(tex.m_name)).Bind(RHI::InputName(tex.m_input));
+                    scope.ReadImage(RHI::AttachmentId(tex.m_name)).Bind(RHI::InputName(tex.m_input));
                 }
                 // Read-only depth-stencil attachment so the rasterizer depth-tests against it
                 // and culls sky pixels before the PS.
-                s.DepthRead(RHI::AttachmentId(s_depthName));
+                scope.DepthRead(RHI::AttachmentId(s_depthName));
 
                 // Screen-space ambient occlusion on the frames that have it; otherwise the
                 // shader is told not to read the texture.
@@ -136,12 +136,12 @@ namespace Spark::Render
                     *RHI::RHIExecuteContext::Current()) != RHI::NullHandle;
                 if (hasAmbientOcclusion)
                 {
-                    s.ReadImage(SceneTextures::AmbientOcclusion::Name()).Bind(RHI::InputName("g_AmbientOcclusion"));
+                    scope.ReadImage(SceneTextures::AmbientOcclusion::Name()).Bind(RHI::InputName("g_AmbientOcclusion"));
                 }
-                s.Constant(RHI::InputName("g_AmbientOcclusionEnabled"), hasAmbientOcclusion ? 1u : 0u);
+                scope.Constant(RHI::InputName("g_AmbientOcclusionEnabled"), hasAmbientOcclusion ? 1u : 0u);
 
-                s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
-                s.Close();
+                scope.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle
+                scope.Close();
             })
             .Finalize()
         ;

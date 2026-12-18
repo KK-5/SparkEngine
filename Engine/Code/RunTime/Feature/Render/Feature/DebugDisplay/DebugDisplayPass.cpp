@@ -116,64 +116,64 @@ namespace Spark::Render
                 load.m_storeAction = RHI::AttachmentStoreAction::Store;
 
                 constexpr bool useReference = RTXDIGradientReference::kUseReferenceConfidence;
-                auto s = p.Scope();
-                s.ReadBuffer(RHI::AttachmentId("Views"));
+                auto scope = p.Scope();
+                scope.ReadBuffer(RHI::AttachmentId("Views"));
                 // Explicitly after the tonemap's write: the two are not interchangeable.
                 // TonemapPass clears the whole swap chain and draws the Lit image, this pass only
                 // overwrites the view rect on top of it, so the other order would have the clear
                 // wipe the signal. .From says that in the graph instead of leaving it to the pass
                 // declaration order: a write that takes a resource .From(P) goes right after P's
                 // write. TonemapPass always writes the swap chain, so P is always there.
-                s.RenderTarget(RHI::AttachmentId("SwapChain"), load).From("TonemapPass");
-                s.Constant(RHI::InputName("showNormals"), showNormals ? 1u : 0u);
-                s.Constant(RHI::InputName("showConfidence"), showConfidence ? 1u : 0u);
-                s.Constant(RHI::InputName("showGradient"), showGradient ? 1u : 0u);
-                s.Constant(RHI::InputName("gradientBlockSize"),
+                scope.RenderTarget(RHI::AttachmentId("SwapChain"), load).From("TonemapPass");
+                scope.Constant(RHI::InputName("showNormals"), showNormals ? 1u : 0u);
+                scope.Constant(RHI::InputName("showConfidence"), showConfidence ? 1u : 0u);
+                scope.Constant(RHI::InputName("showGradient"), showGradient ? 1u : 0u);
+                scope.Constant(RHI::InputName("gradientBlockSize"),
                     useReference ? RTXDIGradientReference::kGradFactor : LightHistoryConfidence::kProbeBlockSize);
-                s.Constant(RHI::InputName("showReGIR"), showReGIR ? 1u : 0u);
-                s.Constant(RHI::InputName("showReservoirWeight"), showWeight ? 1u : 0u);
-                s.Constant(RHI::InputName("showReservoirEnergy"), showEnergy ? 1u : 0u);
-                s.Constant(RHI::InputName("showTemporalWinner"), showWinner ? 1u : 0u);
-                s.Constant(RHI::InputName("mainViewIndex"), mainView ? mainView->m_index : 0u);
+                scope.Constant(RHI::InputName("showReGIR"), showReGIR ? 1u : 0u);
+                scope.Constant(RHI::InputName("showReservoirWeight"), showWeight ? 1u : 0u);
+                scope.Constant(RHI::InputName("showReservoirEnergy"), showEnergy ? 1u : 0u);
+                scope.Constant(RHI::InputName("showTemporalWinner"), showWinner ? 1u : 0u);
+                scope.Constant(RHI::InputName("mainViewIndex"), mainView ? mainView->m_index : 0u);
                 // Only the signal being presented: the shader reads no input this Scope leaves
                 // unbound, and the others' resources need not exist this frame.
                 if (showWeight || showEnergy)
                 {
                     const auto& weights = initialEnergy ? ReSTIRDIReservoirs::InitialWeights
                         : temporalEnergy ? ReSTIRDIReservoirs::TemporalWeights : ReSTIRDIReservoirs::FinalWeights;
-                    s.ReadImage(weights).Bind(RHI::InputName("g_ReservoirWeights"));
+                    scope.ReadImage(weights).Bind(RHI::InputName("g_ReservoirWeights"));
                 }
                 else if (showWinner)
                 {
-                    s.ReadImage(ReSTIRDIReservoirs::TemporalWinner).Bind(RHI::InputName("g_TemporalWinner"));
+                    scope.ReadImage(ReSTIRDIReservoirs::TemporalWinner).Bind(RHI::InputName("g_TemporalWinner"));
                 }
                 else if (showReGIR)
                 {
-                    s.ReadBuffer(reGIRParameters);
-                    s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
+                    scope.ReadBuffer(reGIRParameters);
+                    scope.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
                         .Bind(RHI::InputName("g_SceneDepth"));
                 }
                 else if (showNormals)
                 {
-                    s.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
-                    s.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
+                    scope.ReadImage(RHI::AttachmentId("GBufferNormal")).Bind(RHI::InputName("g_GBufferNormal"));
+                    scope.ReadImage(RHI::AttachmentId("SceneDepth")).Format(RHI::Format::R32_FLOAT)
                         .Bind(RHI::InputName("g_SceneDepth"));
                 }
                 else if (showConfidence)
                 {
-                    s.ReadImage(NRDInputs::HistoryConfidenceDiffuse).Bind(RHI::InputName("g_DiffConfidence"));
-                    s.ReadImage(NRDInputs::HistoryConfidenceSpecular).Bind(RHI::InputName("g_SpecConfidence"));
+                    scope.ReadImage(NRDInputs::HistoryConfidenceDiffuse).Bind(RHI::InputName("g_DiffConfidence"));
+                    scope.ReadImage(NRDInputs::HistoryConfidenceSpecular).Bind(RHI::InputName("g_SpecConfidence"));
                 }
                 else if (showGradient)
                 {
                     const auto& gradient = useReference
                         ? RTXDIGradientReference::FilteredGradient() : LightHistoryConfidence::Gradient;
-                    s.ReadImage(gradient).Bind(RHI::InputName("g_LightGradient"));
-                    s.Sampler(RHI::InputName("g_GradientSampler"), RHI::SamplerState::Create(
+                    scope.ReadImage(gradient).Bind(RHI::InputName("g_LightGradient"));
+                    scope.Sampler(RHI::InputName("g_GradientSampler"), RHI::SamplerState::Create(
                         RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
                 }
-                s.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle, once per view rect
-                s.Close();
+                scope.Draw(RHI::DrawLinear(3, 0)); // full-screen triangle, once per view rect
+                scope.Close();
             })
             .Finalize()
         ;
