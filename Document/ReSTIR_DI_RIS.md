@@ -401,7 +401,7 @@ SparkEngine 先验证蓄水池写出和读回着色，再让梯度 Pass 用同�
 为了给上面的选点和口径一个可对照的基准，另有一条**完全独立**的 RTXDI 实现，不共享任何代码、不加分支、不改动蓄水池链：
 
 1. `DirectLightingPass` 多写一个 `R16G16_FLOAT` 输出（`RestirLuminance`），内容与 RTXDI 的 `u_RestirLuminance` 同义：着色样本的漫反射/镜面亮度，在 MRT 解调之前取。
-2. `RTXDIGradientPass` 每 3×3 像素选择一个探针（`kGradFactor = 3`）。在有效配对中选取两帧缓存亮度最高的样本，沿用参考帧材质在另一帧复测。跨帧灯光映射失败时使用完整参考亮度作为梯度。比较前用 `f16tof32(f32tof16(...))` 对齐缓存精度。
+2. `RTXDIGradientPass` 每 3×3 像素选择一个探针（`kGradFactor = 3`）。从当前样本和可用的历史样本中选取缓存亮度最高的样本，沿用参考帧材质在另一帧复测。跨帧灯光映射失败时使用完整参考亮度作为梯度。比较前用 `f16tof32(f32tof16(...))` 对齐缓存精度。
 3. `RTXDIGradientFilterPass`：2 遍 3×3 三角核 A-trous，步长 `1 << passIndex`，两张图 ping-pong。
 4. `RTXDIConfidencePass`：照 `ConfidencePass.hlsl`——`zw += darknessBias`、`saturate(1 − G/R)`、`^sensitivity`，再把置信度在 `power = 0.25` 的非线性空间里按 `blendFactor` 与上一帧混合。
 5. `NRDInput` 通过 `useReferenceConfidence` 常量二选一：为真时转发参考链的结果（`Confidence` 调试视图显示的就是它），否则仍用蓄水池链自己算的那份。
@@ -617,8 +617,8 @@ SparkEngine 当前对 GGX 求值采用 [0.045 的感知粗糙度下限](../Engin
 
 [RTXDIGradientPass](../Engine/Code/RunTime/Feature/Render/Feature/Lighting/RTXDIGradientPass.cpp) 读取[时域 Pass](../Engine/Asset/Shaders/Lighting/ReSTIRDITemporal.hlsl) 当帧写出的 `TemporalSamplePositions`。`LightHistoryGradientPass` 仍独立重投影。
 
-1. [梯度 Shader](../Engine/Asset/Shaders/Lighting/RTXDIGradient.hlsl) 遍历探针区域时，按当前像素读取上一帧的绝对像素坐标。跳过无效或越界的配对，不再按运动向量另选历史像素或重复做深度包络验证。整块没有有效配对或历史资源不可用时写零梯度。
-2. 选中探针后保留这对坐标。历史亮度、蓄水池、深度和材质都使用匹配坐标。参考位置用对应帧的像素中心、DeviceZ 和带抖动的逆 VP 重建。[ViewBindingSystem](../Engine/Code/RunTime/Feature/Render/Binding/View/ViewBindingSystem.cpp) 保存上一帧实际上传的 `invViewProj`，供梯度复测沿用原始着色的坐标变换。
+1. [梯度 Shader](../Engine/Asset/Shaders/Lighting/RTXDIGradient.hlsl) 对当前深度和世界位移有效的像素读取历史坐标。坐标越界或历史深度无效时，仅将参与排序的历史亮度置零。阴影移开时，即使上一帧蓄水池为空，当前亮样本仍可胜出并在上一帧 TLAS 中复测。整块没有非零候选或整帧历史资源不可用时写零梯度。
+2. 当前样本胜出时，用当前世界位置减去接收点位移得到上一帧位置。历史样本胜出时，历史亮度、蓄水池、深度和材质都使用匹配坐标。参考位置用对应帧的像素中心、DeviceZ 和带抖动的逆 VP 重建。[ViewBindingSystem](../Engine/Code/RunTime/Feature/Render/Binding/View/ViewBindingSystem.cpp) 保存上一帧实际上传的 `invViewProj`，供梯度复测沿用原始着色的坐标变换。
 3. 坐标记录的是时域查找结果。即使当前代表后来获胜，或空间阶段换成另一盏灯，也保留原配对。同屏 fallback 不提供梯度来源。
 4. 跨帧复测先用 `IsReSTIRDILightMappingValid` 检查灯光映射。映射失败时另一帧贡献为零。映射成功后使用另一帧的 TLAS 重新测试可见性，原帧的 BRDF 命中证明只对原接收点有效。Full Sample 还检查来源的帧龄。当前引擎每帧完成最终可见性查询或沿用本帧证明，若以后允许跨帧复用可见性，需同步补齐帧龄与空间偏移判定。
 

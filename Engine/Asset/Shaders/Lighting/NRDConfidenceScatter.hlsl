@@ -8,7 +8,7 @@ struct ScopeParameters
 };
 #include <Shaders/ScopeBindings.hlsli>
 
-Texture2D<float2> g_RawMotion : register(t0, space2);
+Texture2D<float4> g_RawMotion : register(t0, space2);
 Texture2D<float> g_DiffConfidence : register(t1, space2);
 Texture2D<float> g_SpecConfidence : register(t2, space2);
 RWTexture2D<uint> g_PackedPreviousConfidence : register(u0, space2);
@@ -50,7 +50,7 @@ void CSMain(uint3 dispatchThread : SV_DispatchThreadID)
 
     const float2 confidence = float2(g_DiffConfidence[pixel], g_SpecConfidence[pixel]);
     const uint2 distrust = uint2(round(saturate(1.0 - confidence) * 255.0));
-    const float2 motion = g_RawMotion[pixel];
+    const float2 motion = g_RawMotion[pixel].xy;
     if (!any(distrust != 0u) || !all(isfinite(motion)) || all(motion == kDirectLightingInvalidMotion))
     {
         return;

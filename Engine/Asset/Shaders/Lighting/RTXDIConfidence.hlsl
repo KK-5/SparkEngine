@@ -55,7 +55,8 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     gradient.zw += g_Scope.darknessBias;
 
     float2 confidence = saturate(1.0 - gradient.xy / gradient.zw);
-    confidence = saturate(pow(confidence, g_Scope.sensitivity));
+    // Diagnostic: increase sensitivity only for diffuse shadow changes.
+    confidence = saturate(pow(confidence, float2(16.0, g_Scope.sensitivity)));
 
     if (g_Scope.blendFactor < 1.0 && g_Scope.previousConfidenceValid != 0 && view.temporalHistoryValid != 0)
     {

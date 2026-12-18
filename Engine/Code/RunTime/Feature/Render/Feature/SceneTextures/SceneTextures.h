@@ -17,7 +17,8 @@ namespace Spark::Render::SceneTextures
     //! Zero marks an absent distance guide. Infinite distances are capped at 65504.
     //! The guides use signed world normals + effective perceptual roughness
     //! (minimum 0.045, matching the BRDF/GGX sampler), positive linear
-    //! viewZ (1e30 for background), and unjittered previousUV-currentUV motion.
+    //! viewZ (1e30 for background), and previous minus current motion
+    //! (unjittered UV, linear viewZ delta, depth validity).
     //! These are engine signals; an NRD adapter must use the SDK's packing helpers
     //! and matching encoding settings. REBLUR also needs hit-distance normalization.
     namespace DirectLighting
@@ -26,7 +27,7 @@ namespace Spark::Render::SceneTextures
         constexpr RHI::Format kRadianceFormat = RHI::Format::R32G32B32A32_FLOAT;
         constexpr RHI::Format kNormalRoughnessFormat = RHI::Format::R16G16B16A16_FLOAT;
         constexpr RHI::Format kViewZFormat = RHI::Format::R32_FLOAT;
-        constexpr RHI::Format kMotionFormat = RHI::Format::R16G16_FLOAT;
+        constexpr RHI::Format kMotionFormat = RHI::Format::R16G16B16A16_FLOAT;
         //! Diffuse and specular luminance of the shaded sample, for the RTXDI gradient reference.
         constexpr RHI::Format kRestirLuminanceFormat = RHI::Format::R16G16_FLOAT;
 

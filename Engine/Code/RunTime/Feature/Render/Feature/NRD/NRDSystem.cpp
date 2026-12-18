@@ -805,6 +805,8 @@ namespace Spark::Render
         CopyMatrix(settings.viewToClipMatrixPrev, restart ? view.m_viewToClip : previous.m_viewToClip);
         settings.timeDeltaBetweenFrames = time.m_realDeltaTime * 1000.0f;
         settings.frameIndex = static_cast<uint32_t>(time.m_frameNumber);
+        settings.isMotionVectorInWorldSpace = false;
+        settings.motionVectorScale[2] = 1.0f; // Screen-space UV motion with previous minus current viewZ.
         settings.isHistoryConfidenceAvailable = true;
         settings.accumulationMode = restart ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
 

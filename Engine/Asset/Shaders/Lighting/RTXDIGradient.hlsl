@@ -84,31 +84,37 @@ struct ProbeCoordinates
 };
 
 // The temporal match addresses cached records. Its search offset must not enter world motion.
-bool FindProbeCoordinates(int2 minPx, int2 maxPx, int2 pixel, out ProbeCoordinates probe)
+bool LoadProbe(int2 minPx, int2 maxPx, int2 pixel, out ProbeCoordinates probe, out float2 previousLuminance)
 {
     probe = (ProbeCoordinates)0;
-    const int2 previousPixel = g_TemporalSamplePositions.Load(int3(pixel, 0));
-    if (any(previousPixel < minPx) || any(previousPixel > maxPx))
-    {
-        return false;
-    }
-
+    previousLuminance = 0.0;
     if (!LoadSurfaceWorldMotion(pixel, probe.WorldMotion))
     {
         return false;
     }
 
     const float currentDeviceZ = g_Depth.Load(int3(pixel, 0));
-    const float previousDeviceZ = g_PreviousDepth.Load(int3(previousPixel, 0));
-    if (!(currentDeviceZ > 0.0 && currentDeviceZ <= 1.0 && previousDeviceZ > 0.0 && previousDeviceZ <= 1.0))
+    if (!(currentDeviceZ > 0.0 && currentDeviceZ <= 1.0))
     {
         return false;
     }
 
     probe.CurrentPixel = pixel;
-    probe.PreviousPixel = previousPixel;
     probe.CurrentDeviceZ = currentDeviceZ;
-    probe.PreviousDeviceZ = previousDeviceZ;
+
+    // A newly lit receiver can have an empty history reservoir. Its current sample
+    // can still be tested against the previous TLAS using the receiver's world motion.
+    const int2 previousPixel = g_TemporalSamplePositions.Load(int3(pixel, 0));
+    if (all(previousPixel >= minPx) && all(previousPixel <= maxPx))
+    {
+        const float previousDeviceZ = g_PreviousDepth.Load(int3(previousPixel, 0));
+        if (previousDeviceZ > 0.0 && previousDeviceZ <= 1.0)
+        {
+            probe.PreviousPixel = previousPixel;
+            probe.PreviousDeviceZ = previousDeviceZ;
+            previousLuminance = g_PreviousLuminance.Load(int3(previousPixel, 0));
+        }
+    }
     return true;
 }
 
@@ -195,7 +201,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
 
-    // Rank the paired probes by RTXDI's brightest sampled luminance across both frames.
+    // Rank current samples and any available history samples by brightness.
     bool usePrevSample = false;
     ProbeCoordinates selected = (ProbeCoordinates)0;
     float2 selectedLuminance = 0.0;
@@ -212,13 +218,13 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
                 continue;
             }
             ProbeCoordinates probe;
-            if (!FindProbeCoordinates(minPx, maxPx, pixel, probe))
+            float2 previousLuminance;
+            if (!LoadProbe(minPx, maxPx, pixel, probe, previousLuminance))
             {
                 continue;
             }
 
             const float2 currentLuminance = g_Luminance.Load(int3(pixel, 0));
-            const float2 previousLuminance = g_PreviousLuminance.Load(int3(probe.PreviousPixel, 0));
             const float currentMax = max(currentLuminance.x, currentLuminance.y);
             const float previousMax = max(previousLuminance.x, previousLuminance.y);
             const float selectedMax = max(selectedLuminance.x, selectedLuminance.y);

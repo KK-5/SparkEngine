@@ -17,7 +17,7 @@ Texture2D         g_GBufferNormal             : register(t0, space2);
 Texture2D         g_GBufferSurface            : register(t1, space2);
 Texture2D         g_GBufferBaseColor          : register(t2, space2);
 Texture2D         g_Depth                     : register(t3, space2);
-Texture2D<float2> g_Velocity                  : register(t4, space2);
+Texture2D<float4> g_Velocity                  : register(t4, space2);
 Texture2D<uint4>  g_ReservoirSample           : register(t5, space2);
 RWTexture2D<uint4> g_ReservoirWeights         : register(u0, space2);
 SamplerState      g_MaterialSampler           : register(s0, space2);
@@ -41,7 +41,7 @@ struct PSOutput
     float4 Specular        : SV_Target1; // demodulated scene-linear RGB, light-sample distance
     float4 NormalRoughness : SV_Target2; // signed world normal, perceptual roughness
     float  ViewZ           : SV_Target3; // positive linear camera depth
-    float2 Motion          : SV_Target4; // previous UV - current UV, without jitter
+    float4 Motion          : SV_Target4; // unjittered previous - current (UV, viewZ), depth validity
     float2 RestirLuminance : SV_Target5; // sampled lighting luminance, for the RTXDI gradient
 };
 
@@ -67,8 +67,10 @@ PSOutput PSMain(VSOutput input)
     output.NormalRoughness = float4(surface.Material.WorldNormal,
         max(saturate(gbuffer.Roughness), BRDF_MIN_PERCEPTUAL_ROUGHNESS));
     output.ViewZ = abs(ConvertFromDeviceZ(view, gbuffer.Depth));
-    const float2 velocity = g_Velocity.Load(int3(pixel, 0));
-    output.Motion = IsVelocityWritten(velocity) ? -velocity * float2(0.5, -0.5) : kDirectLightingInvalidMotion;
+    const float4 velocity = g_Velocity.Load(int3(pixel, 0));
+    const float2 motionUV = IsVelocityWritten(velocity.xy)
+        ? -velocity.xy * float2(0.5, -0.5) : kDirectLightingInvalidMotion;
+    output.Motion = float4(motionUV, velocity.zw);
     if (g_Scope.lightingReady == 0u)
     {
         return output;

@@ -1,5 +1,6 @@
 #include <NRD.hlsli>
 #include <Shaders/ViewBindings.hlsli>
+#include <Shaders/Lib/Velocity.hlsli>
 #include "DirectLightingSignal.hlsli"
 
 struct ScopeParameters
@@ -18,7 +19,7 @@ struct ScopeParameters
 Texture2D<float4> g_RawDiffuse : register(t0, space2);
 Texture2D<float4> g_RawSpecular : register(t1, space2);
 Texture2D<float4> g_RawNormalRoughness : register(t2, space2);
-Texture2D<float2> g_RawMotion : register(t3, space2);
+Texture2D<float4> g_RawMotion : register(t3, space2);
 Texture2D<float> g_RawViewZ : register(t4, space2);
 Texture2D<float4> g_LightGradient : register(t5, space2);
 Texture2D<float> g_PreviousDiffConfidence : register(t6, space2);
@@ -110,7 +111,7 @@ float2 ResolveLightConfidence(uint2 pixel)
 
     // A short history on the confidence itself: a light that turns off produces a gradient for
     // one frame only, and resetting the denoiser at once leaves it biased on that frame.
-    const float2 motion = g_RawMotion.Load(int3(pixel, 0));
+    const float2 motion = g_RawMotion.Load(int3(pixel, 0)).xy;
     if (g_Scope.previousConfidenceValid != 0 && kConfidenceBlend < 1.0
         && all(isfinite(motion)) && !all(motion == kDirectLightingInvalidMotion))
     {
@@ -165,10 +166,10 @@ void CSMain(uint3 dispatchThread : SV_DispatchThreadID)
     g_Specular[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(specular.rgb, specular.w, true);
     g_NormalRoughness[pixel] = NRD_FrontEnd_PackNormalAndRoughness(normalRoughness.xyz, perceptualRoughness, 0.0);
 
-    float2 motion = g_RawMotion[pixel];
-    if (!all(isfinite(motion)) || all(motion == kDirectLightingInvalidMotion))
-    {
-        motion = 0.0;
-    }
-    g_Motion[pixel] = float4(motion, 0.0, 0.0);
+    // RELAX reconstructs previous viewZ as current viewZ + motion.z.
+    // An off-screen UV rejects history when the surface has no valid depth motion.
+    const float4 motion = g_RawMotion[pixel];
+    const bool valid = IsVelocityDepthValid(motion) && all(isfinite(motion.xy))
+        && !all(motion.xy == kDirectLightingInvalidMotion);
+    g_Motion[pixel] = valid ? float4(motion.xyz, 0.0) : float4(kDirectLightingInvalidMotion, 0.0, 0.0);
 }
