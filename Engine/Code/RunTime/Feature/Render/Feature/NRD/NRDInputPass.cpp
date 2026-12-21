@@ -80,14 +80,11 @@ namespace Spark::Render
                 uint32_t viewIndex = 0;
                 uint32_t probeBlockSize = 0;
                 auto& rhiContext = *RHI::RHIExecuteContext::Current();
-                if (TryGetMainViewIndex(rhiContext, viewIndex))
+                if (!Reference::kUseReferenceConfidence && TryGetMainViewIndex(rhiContext, viewIndex))
                 {
                     scope.ReadBuffer(RHI::AttachmentId("Views"));
-                    const auto& gradient = Reference::kUseReferenceConfidence
-                        ? Reference::FilteredGradient() : LightHistoryConfidence::Gradient;
-                    scope.ReadImage(gradient).Bind(RHI::InputName("g_LightGradient"));
-                    probeBlockSize = Reference::kUseReferenceConfidence
-                        ? Reference::kGradFactor : LightHistoryConfidence::kProbeBlockSize;
+                    scope.ReadImage(LightHistoryConfidence::Gradient).Bind(RHI::InputName("g_LightGradient"));
+                    probeBlockSize = LightHistoryConfidence::kProbeBlockSize;
                 }
                 // The previous frame's confidence, reprojected by the motion vector.
                 scope.ReadPreviousImage(NRDInputs::HistoryConfidenceDiffuse)
@@ -110,8 +107,6 @@ namespace Spark::Render
                 scope.Constant(RHI::InputName("probeBlockSize"), probeBlockSize);
                 scope.Constant(RHI::InputName("useReferenceConfidence"),
                     Reference::kUseReferenceConfidence ? 1u : 0u);
-                scope.Constant(RHI::InputName("referenceDiffuseResetThreshold"), Reference::kDiffuseConfidenceResetThreshold);
-                scope.Constant(RHI::InputName("referenceDarknessBias"), Reference::kDarknessBias);
                 scope.Dispatch(width, height);
                 scope.Close();
             })

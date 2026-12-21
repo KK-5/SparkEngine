@@ -237,7 +237,6 @@ namespace Spark::Render
                 scope.Constant(RHI::InputName("viewIndex"), viewIndex);
                 scope.Constant(RHI::InputName("gradFactor"), Reference::kGradFactor);
                 scope.Constant(RHI::InputName("darknessBias"), Reference::kDarknessBias);
-                scope.Constant(RHI::InputName("sensitivity"), Reference::kSensitivity);
                 scope.Constant(RHI::InputName("blendFactor"), Reference::kBlendFactor);
                 scope.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
                 scope.Close();

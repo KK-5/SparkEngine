@@ -16,18 +16,14 @@ namespace Spark::Render
         constexpr uint32_t kGradFactor = 3;
 
         //! A-trous passes applied to the gradients; the stride doubles every pass.
-        constexpr uint32_t kFilterPasses = 2;
+        constexpr uint32_t kFilterPasses = 4;
 
-        //! ConfidencePass parameters, RTXDI's sample defaults.
+        //! Relative gradient normalization and temporal confidence blending.
         constexpr float kDarknessBias = 0.01f;
-        constexpr float kSensitivity = 2.0f;
         constexpr float kBlendFactor = 0.5f;
 
         //! Feed RELAX from this chain instead of the reservoir-based confidence.
         constexpr bool kUseReferenceConfidence = true;
-
-        //! Experiment: discard RELAX diffuse history above this filtered relative gradient. Zero disables it.
-        constexpr float kDiffuseConfidenceResetThreshold = 0.0f;
 
         inline const RHI::AttachmentId Gradient("RTXDIGradient");
         inline const RHI::AttachmentId GradientScratch("RTXDIGradientScratch");

@@ -1,6 +1,4 @@
-// Converts the filtered reference gradients into NRD history confidence, mirroring RTXDI's
-// ConfidencePass: darkness bias, power curve, then a short non-linear temporal filter so a
-// one-frame change keeps the denoiser distrusting for a few frames.
+// Map filtered relative gradients to history confidence before temporal filtering and R8 storage.
 #include <Shaders/ViewBindings.hlsli>
 #include <Shaders/Lib/Temporal/TemporalReprojection.hlsli>
 
@@ -10,7 +8,6 @@ struct ScopeParameters
     uint  gradFactor;
     uint  previousConfidenceValid;
     float darknessBias;
-    float sensitivity;
     float blendFactor;
 };
 #include <Shaders/ScopeBindings.hlsli>
@@ -22,6 +19,15 @@ Texture2D<float>    g_PreviousSpecConfidence     : register(t3, space2);
 SamplerState        g_LinearSampler              : register(s0, space2);
 RWTexture2D<float>  g_DiffConfidence             : register(u0, space2);
 RWTexture2D<float>  g_SpecConfidence             : register(u1, space2);
+
+float2 GradientToConfidence(float2 relative)
+{
+    // At this relative change, confidence is halfway between the floor and full history.
+    const float scale = 0.01;
+    const float minConfidence = 0.02;
+    const float2 x = relative / scale;
+    return minConfidence + (1.0 - minConfidence) / (1.0 + x * x);
+}
 
 [numthreads(8, 8, 1)]
 void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
@@ -47,16 +53,10 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     const int2 localPixel = pixel - minPx;
     const float2 inputUV = ((float2(localPixel) + 0.5) / float(g_Scope.gradFactor))
         / float2(gradientWidth, gradientHeight);
-    float4 gradient = g_Gradient.SampleLevel(g_LinearSampler, inputUV, 0);
-    gradient = max(gradient, 0.0);
-
-    // Darkness bias: avoid discarding history because of noise on very dark surfaces. It also
-    // keeps the division safe for a probe that observed nothing.
-    gradient.zw += g_Scope.darknessBias;
-
-    float2 confidence = saturate(1.0 - gradient.xy / gradient.zw);
-    // Diagnostic: increase sensitivity only for diffuse shadow changes.
-    confidence = saturate(pow(confidence, float2(16.0, g_Scope.sensitivity)));
+    const float4 gradient = max(g_Gradient.SampleLevel(g_LinearSampler, inputUV, 0), 0.0);
+    const float2 relative = gradient.xy / (gradient.zw + g_Scope.darknessBias);
+    const float2 currentConfidence = GradientToConfidence(relative);
+    float2 confidence = currentConfidence;
 
     if (g_Scope.blendFactor < 1.0 && g_Scope.previousConfidenceValid != 0 && view.temporalHistoryValid != 0)
     {
@@ -79,11 +79,26 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
                 const float power = 0.25;
                 const float2 blended = lerp(pow(previous, power), pow(confidence, power),
                     g_Scope.blendFactor);
-                confidence = pow(saturate(blended), 1.0 / power);
+                // R8_UNORM feedback can stall one code below full confidence.
+                // Advance toward the target only when rounding would repeat the previous code.
+                const float levels = 255.0;
+                const float2 previousCode = round(previous * levels);
+                const float2 currentCode = round(confidence * levels);
+                float2 blendedCode = round(pow(saturate(blended), 1.0 / power) * levels);
+                if (blendedCode.x == previousCode.x)
+                {
+                    blendedCode.x += sign(currentCode.x - previousCode.x);
+                }
+                if (blendedCode.y == previousCode.y)
+                {
+                    blendedCode.y += sign(currentCode.y - previousCode.y);
+                }
+                confidence = blendedCode / levels;
             }
         }
     }
 
-    g_DiffConfidence[pixel] = confidence.x;
+    // Respond immediately to moving shadows while retaining filtered recovery.
+    g_DiffConfidence[pixel] = min(confidence.x, currentConfidence.x);
     g_SpecConfidence[pixel] = confidence.y;
 }
