@@ -1,6 +1,3 @@
-// Reference implementation of RTXDI's gradient pass, kept separate from the reservoir-based
-// LightHistoryGradient pass so the two can be compared without sharing any code.
-//
 // Mirrors RTXDI's DenoisingPasses/ComputeGradients.hlsl:
 //   * one probe per RTXDI_GRAD_FACTOR square of pixels;
 //   * select the brighter of the current and the previous frame's sampled luminance, and use

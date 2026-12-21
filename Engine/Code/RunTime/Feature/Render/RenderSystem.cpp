@@ -41,8 +41,7 @@
 #include <Feature/Lighting/ReSTIRDISamplingPass.h>
 #include <Feature/Lighting/ReSTIRDITemporalPass.h>
 #include <Feature/Lighting/ReSTIRDISpatialPass.h>
-#include <Feature/Lighting/LightHistoryGradientPass.h>
-#include <Feature/Lighting/RTXDIGradientPass.h>
+#include <Feature/Lighting/ReSTIRDIGradientPass.h>
 #include <Feature/Lighting/ReGIRBuildPass.h>
 #include <Feature/Lighting/IndirectDiffusePass.h>
 #include <Feature/Lighting/ReflectionsPass.h>
@@ -274,8 +273,7 @@ namespace Spark::Render
         ReSTIRDITemporalPass::SetUp(passContext);
         ReSTIRDISpatialPass::SetUp(passContext);
         DirectLightingPass::SetUp(passContext);
-        LightHistoryGradientPass::SetUp(passContext);
-        RTXDIGradientPass::SetUp(passContext);
+        ReSTIRDIGradientPass::SetUp(passContext);
         auto& rhi = *Service<RHI::RHIInterface>::Get();
         m_nrdSystem.Init(*rhi.GetRHIFactory(), *rhi.GetDevice());
         m_nrdSystem.SetUp(passContext);

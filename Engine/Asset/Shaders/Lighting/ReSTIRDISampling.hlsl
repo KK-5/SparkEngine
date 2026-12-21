@@ -59,7 +59,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         reservoir = MakeReservoirFromSelected(selected);
         if (IsValidReSTIRDIReservoir(reservoir))
         {
-            // Retest even BRDF hits at the quantized coordinates used by RTXDIGradient.
+            // Retest even BRDF hits at the quantized coordinates used by ReSTIRDIGradient.
             bool visible = false;
             LightSample light;
             if (ReconstructReservoirLight(surface, reservoir, g_MaterialSampler, light))

@@ -42,7 +42,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
 
-    // The gradient reference is one probe per gradFactor square, sampled bilinearly.
+    // The filtered gradient is one probe per gradFactor square, sampled bilinearly.
     uint gradientWidth;
     uint gradientHeight;
     g_Gradient.GetDimensions(gradientWidth, gradientHeight);

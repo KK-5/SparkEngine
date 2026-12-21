@@ -19,9 +19,6 @@ namespace Spark::Render
         inline const RHI::AttachmentId Specular("NRDInputSpecular");
         inline const RHI::AttachmentId NormalRoughness("NRDInputNormalRoughness");
         inline const RHI::AttachmentId Motion("NRDMotion");
-        //!< Current-frame confidence for RELAX and the viewport.
-        inline const RHI::AttachmentId HistoryConfidenceDiffuse("NRDHistoryConfidenceDiffuse");
-        inline const RHI::AttachmentId HistoryConfidenceSpecular("NRDHistoryConfidenceSpecular");
     }
 
     struct NRDInputPass

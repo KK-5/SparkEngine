@@ -1,4 +1,4 @@
-#include "RTXDIGradientPass.h"
+#include "ReSTIRDIGradientPass.h"
 #include "ReSTIRDIReservoir.h"
 
 #include <Binding/Material/MaterialBinding.h>
@@ -21,7 +21,7 @@ namespace Spark::Render
     {
         uint32_t ProbeCount(uint32_t pixelCount)
         {
-            constexpr uint32_t factor = RTXDIGradientReference::kGradFactor;
+            constexpr uint32_t factor = ReSTIRDIConfidence::kGradFactor;
             return (pixelCount + factor - 1) / factor;
         }
 
@@ -40,7 +40,7 @@ namespace Spark::Render
                 Resource::AssetId::Of<Resource::ShaderAsset>(path));
             if (!shader)
             {
-                LOG_ERROR("[RTXDIGradientPass] Failed to load shader {}.", path);
+                LOG_ERROR("[ReSTIRDIGradientPass] Failed to load shader {}.", path);
             }
             return shader;
         }
@@ -54,16 +54,16 @@ namespace Spark::Render
         }
     }
 
-    void RTXDIGradientPass::SetUp(PassContext& ctx)
+    void ReSTIRDIGradientPass::SetUp(PassContext& ctx)
     {
         namespace Signal = SceneTextures::DirectLighting;
-        namespace Reference = RTXDIGradientReference;
+        namespace Confidence = ReSTIRDIConfidence;
 
-        const auto gradientShader = LoadShader("engine://Shaders/Lighting/RTXDIGradient.hlsl");
-        const auto filterShader = LoadShader("engine://Shaders/Lighting/RTXDIGradientFilter.hlsl");
-        const auto confidenceShader = LoadShader("engine://Shaders/Lighting/RTXDIConfidence.hlsl");
+        const auto gradientShader = LoadShader("engine://Shaders/Lighting/ReSTIRDIGradient.hlsl");
+        const auto filterShader = LoadShader("engine://Shaders/Lighting/ReSTIRDIGradientFilter.hlsl");
+        const auto confidenceShader = LoadShader("engine://Shaders/Lighting/ReSTIRDIConfidence.hlsl");
 
-        SPARK_COMPUTE_PASS(ctx, "RTXDIGradientPass")
+        SPARK_COMPUTE_PASS(ctx, "ReSTIRDIGradientPass")
             .Queue(RHI::HardwareQueueClass::Graphics)
             .ComputeShader(gradientShader)
             .Build([](ComputePassScopes& pass)
@@ -76,7 +76,7 @@ namespace Spark::Render
 
                 const uint32_t width = ProbeCount(static_cast<uint32_t>(size.x));
                 const uint32_t height = ProbeCount(static_cast<uint32_t>(size.y));
-                pass.CreateImage(Reference::Gradient, ComputeImage(width, height, Reference::kGradientFormat));
+                pass.CreateImage(Confidence::Gradient, ComputeImage(width, height, Confidence::kGradientFormat));
 
                 // Created before the view check: consumers bind them unconditionally.
                 auto& rhiContext = *RHI::RHIExecuteContext::Current();
@@ -95,7 +95,7 @@ namespace Spark::Render
                 const auto* previousScene = scene ? scene->GetPreviousTopLevel() : nullptr;
                 const auto* currentScene = scene ? scene->GetCurrentTopLevel() : nullptr;
                 const bool sceneReady = previousScene != nullptr && currentScene != nullptr;
-                const RHI::AttachmentId sceneName("RTXDIGradientTraceScene");
+                const RHI::AttachmentId sceneName("ReSTIRDIGradientTraceScene");
                 if (sceneReady)
                 {
                     pass.Import(sceneName, sceneResource);
@@ -155,9 +155,9 @@ namespace Spark::Render
                     .Bind(RHI::InputName("g_PreviousGBufferSurface"));
                 scope.ReadPreviousImage(RHI::AttachmentId("GBufferBaseColor"))
                     .Bind(RHI::InputName("g_PreviousGBufferBaseColor"));
-                scope.WriteImage(Reference::Gradient).Bind(RHI::InputName("g_Gradient"));
+                scope.WriteImage(Confidence::Gradient).Bind(RHI::InputName("g_Gradient"));
                 scope.Constant(RHI::InputName("viewIndex"), viewIndex);
-                scope.Constant(RHI::InputName("gradFactor"), Reference::kGradFactor);
+                scope.Constant(RHI::InputName("gradFactor"), Confidence::kGradFactor);
                 scope.Constant(RHI::InputName("lightingReady"), (hasLights && hasMesh) ? 1u : 0u);
                 scope.Constant(RHI::InputName("previousSceneValid"), sceneReady ? 1u : 0u);
                 scope.Dispatch(width, height);
@@ -165,7 +165,7 @@ namespace Spark::Render
             })
             .Finalize();
 
-        SPARK_COMPUTE_PASS(ctx, "RTXDIGradientFilterPass")
+        SPARK_COMPUTE_PASS(ctx, "ReSTIRDIGradientFilterPass")
             .Queue(RHI::HardwareQueueClass::Graphics)
             .ComputeShader(filterShader)
             .Build([](ComputePassScopes& pass)
@@ -177,7 +177,7 @@ namespace Spark::Render
                 }
                 const uint32_t width = ProbeCount(static_cast<uint32_t>(size.x));
                 const uint32_t height = ProbeCount(static_cast<uint32_t>(size.y));
-                pass.CreateImage(Reference::GradientScratch, ComputeImage(width, height, Reference::kGradientFormat));
+                pass.CreateImage(Confidence::GradientScratch, ComputeImage(width, height, Confidence::kGradientFormat));
 
                 uint32_t viewIndex = 0;
                 if (!TryGetGradientView(*RHI::RHIExecuteContext::Current(), viewIndex))
@@ -186,13 +186,13 @@ namespace Spark::Render
                 }
 
                 // Start from Gradient, then alternate the destination on each pass.
-                for (uint32_t passIndex = 0; passIndex < Reference::kFilterPasses; ++passIndex)
+                for (uint32_t passIndex = 0; passIndex < Confidence::kFilterPasses; ++passIndex)
                 {
                     const bool inputFirst = (passIndex % 2) == 0;
                     auto scope = pass.Scope();
-                    scope.ReadImage(inputFirst ? Reference::Gradient : Reference::GradientScratch)
+                    scope.ReadImage(inputFirst ? Confidence::Gradient : Confidence::GradientScratch)
                         .Bind(RHI::InputName("g_Input"));
-                    scope.WriteImage(inputFirst ? Reference::GradientScratch : Reference::Gradient)
+                    scope.WriteImage(inputFirst ? Confidence::GradientScratch : Confidence::Gradient)
                         .Bind(RHI::InputName("g_Output"));
                     scope.Constant(RHI::InputName("size"), eastl::array<uint32_t, 2>{ width, height });
                     scope.Constant(RHI::InputName("passIndex"), passIndex);
@@ -202,7 +202,7 @@ namespace Spark::Render
             })
             .Finalize();
 
-        SPARK_COMPUTE_PASS(ctx, "RTXDIConfidencePass")
+        SPARK_COMPUTE_PASS(ctx, "ReSTIRDIConfidencePass")
             .Queue(RHI::HardwareQueueClass::Graphics)
             .ComputeShader(confidenceShader)
             .Build([](ComputePassScopes& pass)
@@ -212,8 +212,8 @@ namespace Spark::Render
                 {
                     return;
                 }
-                pass.CreateImage(Reference::DiffuseConfidence, ComputeImage(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), Reference::kConfidenceFormat));
-                pass.CreateImage(Reference::SpecularConfidence, ComputeImage(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), Reference::kConfidenceFormat));
+                pass.CreateImage(Confidence::DiffuseConfidence, ComputeImage(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), Confidence::kConfidenceFormat));
+                pass.CreateImage(Confidence::SpecularConfidence, ComputeImage(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), Confidence::kConfidenceFormat));
 
                 uint32_t viewIndex = 0;
                 if (!TryGetGradientView(*RHI::RHIExecuteContext::Current(), viewIndex))
@@ -223,21 +223,21 @@ namespace Spark::Render
 
                 auto scope = pass.Scope();
                 scope.ReadBuffer(RHI::AttachmentId("Views"));
-                scope.ReadImage(Reference::FilteredGradient()).Bind(RHI::InputName("g_Gradient"));
+                scope.ReadImage(Confidence::FilteredGradient()).Bind(RHI::InputName("g_Gradient"));
                 scope.ReadImage(RHI::AttachmentId("ResolvedVelocity")).Bind(RHI::InputName("g_Velocity"));
-                scope.ReadPreviousImage(Reference::DiffuseConfidence)
+                scope.ReadPreviousImage(Confidence::DiffuseConfidence)
                     .Bind(RHI::InputName("g_PreviousDiffConfidence"))
                     .BindValid(RHI::InputName("previousConfidenceValid"));
-                scope.ReadPreviousImage(Reference::SpecularConfidence)
+                scope.ReadPreviousImage(Confidence::SpecularConfidence)
                     .Bind(RHI::InputName("g_PreviousSpecConfidence"));
                 scope.Sampler(RHI::InputName("g_LinearSampler"), RHI::SamplerState::Create(
                     RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
-                scope.WriteImage(Reference::DiffuseConfidence).Bind(RHI::InputName("g_DiffConfidence"));
-                scope.WriteImage(Reference::SpecularConfidence).Bind(RHI::InputName("g_SpecConfidence"));
+                scope.WriteImage(Confidence::DiffuseConfidence).Bind(RHI::InputName("g_DiffConfidence"));
+                scope.WriteImage(Confidence::SpecularConfidence).Bind(RHI::InputName("g_SpecConfidence"));
                 scope.Constant(RHI::InputName("viewIndex"), viewIndex);
-                scope.Constant(RHI::InputName("gradFactor"), Reference::kGradFactor);
-                scope.Constant(RHI::InputName("darknessBias"), Reference::kDarknessBias);
-                scope.Constant(RHI::InputName("blendFactor"), Reference::kBlendFactor);
+                scope.Constant(RHI::InputName("gradFactor"), Confidence::kGradFactor);
+                scope.Constant(RHI::InputName("darknessBias"), Confidence::kDarknessBias);
+                scope.Constant(RHI::InputName("blendFactor"), Confidence::kBlendFactor);
                 scope.Dispatch(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y));
                 scope.Close();
             })

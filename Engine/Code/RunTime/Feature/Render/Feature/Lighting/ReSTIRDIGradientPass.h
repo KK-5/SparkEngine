@@ -8,9 +8,8 @@ namespace Spark::Render
 {
     class PassContext;
 
-    //! RTXDI's gradient and confidence chain, kept as a separate pass so it can be compared
-    //! against the reservoir-based LightHistoryGradient chain without sharing any code.
-    namespace RTXDIGradientReference
+    //! ReSTIR DI gradient and history confidence resources shared by RELAX and debug views.
+    namespace ReSTIRDIConfidence
     {
         //! RTXDI_GRAD_FACTOR: one probe per square of this many pixels.
         constexpr uint32_t kGradFactor = 3;
@@ -22,13 +21,10 @@ namespace Spark::Render
         constexpr float kDarknessBias = 0.01f;
         constexpr float kBlendFactor = 0.5f;
 
-        //! Feed RELAX from this chain instead of the reservoir-based confidence.
-        constexpr bool kUseReferenceConfidence = true;
-
-        inline const RHI::AttachmentId Gradient("RTXDIGradient");
-        inline const RHI::AttachmentId GradientScratch("RTXDIGradientScratch");
-        inline const RHI::AttachmentId DiffuseConfidence("RTXDIDiffuseConfidence");
-        inline const RHI::AttachmentId SpecularConfidence("RTXDISpecularConfidence");
+        inline const RHI::AttachmentId Gradient("ReSTIRDIGradient");
+        inline const RHI::AttachmentId GradientScratch("ReSTIRDIGradientScratch");
+        inline const RHI::AttachmentId DiffuseConfidence("ReSTIRDIDiffuseConfidence");
+        inline const RHI::AttachmentId SpecularConfidence("ReSTIRDISpecularConfidence");
 
         inline const RHI::AttachmentId& FilteredGradient()
         {
@@ -39,7 +35,7 @@ namespace Spark::Render
         constexpr RHI::Format kConfidenceFormat = RHI::Format::R8_UNORM;
     }
 
-    struct RTXDIGradientPass
+    struct ReSTIRDIGradientPass
     {
         static void SetUp(PassContext& ctx);
     };

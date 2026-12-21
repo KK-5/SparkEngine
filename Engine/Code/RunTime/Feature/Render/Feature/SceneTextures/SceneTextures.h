@@ -28,7 +28,7 @@ namespace Spark::Render::SceneTextures
         constexpr RHI::Format kNormalRoughnessFormat = RHI::Format::R16G16B16A16_FLOAT;
         constexpr RHI::Format kViewZFormat = RHI::Format::R32_FLOAT;
         constexpr RHI::Format kMotionFormat = RHI::Format::R16G16B16A16_FLOAT;
-        //! Diffuse and specular luminance of the shaded sample, for the RTXDI gradient reference.
+        //! Diffuse and specular luminance of the shaded sample, for the ReSTIR DI gradient pass.
         constexpr RHI::Format kRestirLuminanceFormat = RHI::Format::R16G16_FLOAT;
 
         const RHI::AttachmentId& DiffuseName();

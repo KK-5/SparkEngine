@@ -18,6 +18,7 @@
 
 #include <Binding/View/ViewBinding.h>
 #include <CoreComponents/Tags.h>
+#include <Feature/Lighting/ReSTIRDIGradientPass.h>
 #include <Feature/SceneTextures/SceneTextures.h>
 #include <Log/ILogSystem.h>
 #include <Math/MathUtils.h>
@@ -481,9 +482,8 @@ namespace Spark::Render
                 case nrd::ResourceType::IN_VIEWZ: return &SceneTextures::DirectLighting::ViewZName();
                 case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: return &NRDInputs::Diffuse;
                 case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: return &NRDInputs::Specular;
-                // The RTXDI baseline supplies current-frame confidence to both stages.
-                case nrd::ResourceType::IN_DIFF_CONFIDENCE: return &NRDInputs::HistoryConfidenceDiffuse;
-                case nrd::ResourceType::IN_SPEC_CONFIDENCE: return &NRDInputs::HistoryConfidenceSpecular;
+                case nrd::ResourceType::IN_DIFF_CONFIDENCE: return &ReSTIRDIConfidence::DiffuseConfidence;
+                case nrd::ResourceType::IN_SPEC_CONFIDENCE: return &ReSTIRDIConfidence::SpecularConfidence;
                 case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return &m_diffuseOutput.m_name;
                 case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return &m_specularOutput.m_name;
                 default: return nullptr;

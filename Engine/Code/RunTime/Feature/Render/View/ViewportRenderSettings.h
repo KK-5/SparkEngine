@@ -7,12 +7,9 @@ namespace Spark::Render
         LitNoising, //!< Lighting before denoising.
         Lit,
         Normals,
-        //!< Denoiser history confidence, inverted for display: red distrusts the diffuse
-        //!< history, green the specular one; falls back to Lit when no denoiser runs.
+        //! Inverted ReSTIR DI history confidence. Red is diffuse, green is specular.
         Confidence,
-        //!< The direct light gradient behind that confidence: red the specular lobe's relative
-        //!< change, green how much of the probe is specular, blue the diffuse lobe's relative
-        //!< change. All ratios, so the view needs no exposure.
+        //! Filtered relative lighting change with the same channel layout as Confidence.
         Gradient,
         ReGIRCells, //!< The world-space Onion cell at each visible surface.
         InitialReservoirEnergy,

@@ -13,11 +13,8 @@
 #include <View/ViewTags.h>
 #include <View/ViewportRenderSettings.h>
 
-#include <Feature/Lighting/LightHistoryGradientPass.h>
 #include <Feature/Lighting/ReSTIRDIReservoir.h>
-#include <Feature/Lighting/RTXDIGradientPass.h>
-#include <Feature/NRD/NRDInputPass.h>
-#include <Feature/NRD/NRDViewOutput.h>
+#include <Feature/Lighting/ReSTIRDIGradientPass.h>
 #include <Feature/PostProcess/FullScreenPass.h>
 
 namespace Spark::Render
@@ -35,15 +32,7 @@ namespace Spark::Render
         {
             const ViewportRenderSettings* settings =
                 FindFirstViewComponent<OutputViewTag, ViewportRenderSettings>(ctx);
-            const ViewportRenderMode mode = settings != nullptr ? settings->m_mode : ViewportRenderMode::Lit;
-
-            // Confidence reads the denoiser's history, so it exists only while one runs; with
-            // none there is nothing to distrust, and the frame presents the tonemap instead.
-            if (mode == ViewportRenderMode::Confidence && FindMainViewComponent<NRDViewOutput>(ctx) == nullptr)
-            {
-                return ViewportRenderMode::Lit;
-            }
-            return mode;
+            return settings != nullptr ? settings->m_mode : ViewportRenderMode::Lit;
         }
     }
 
@@ -115,7 +104,6 @@ namespace Spark::Render
                 load.m_loadAction  = RHI::AttachmentLoadAction::Load;
                 load.m_storeAction = RHI::AttachmentStoreAction::Store;
 
-                constexpr bool useReference = RTXDIGradientReference::kUseReferenceConfidence;
                 auto scope = p.Scope();
                 scope.ReadBuffer(RHI::AttachmentId("Views"));
                 // Explicitly after the tonemap's write: the two are not interchangeable.
@@ -129,7 +117,7 @@ namespace Spark::Render
                 scope.Constant(RHI::InputName("showConfidence"), showConfidence ? 1u : 0u);
                 scope.Constant(RHI::InputName("showGradient"), showGradient ? 1u : 0u);
                 scope.Constant(RHI::InputName("gradientBlockSize"),
-                    useReference ? RTXDIGradientReference::kGradFactor : LightHistoryConfidence::kProbeBlockSize);
+                    ReSTIRDIConfidence::kGradFactor);
                 scope.Constant(RHI::InputName("showReGIR"), showReGIR ? 1u : 0u);
                 scope.Constant(RHI::InputName("showReservoirWeight"), showWeight ? 1u : 0u);
                 scope.Constant(RHI::InputName("showReservoirEnergy"), showEnergy ? 1u : 0u);
@@ -161,14 +149,12 @@ namespace Spark::Render
                 }
                 else if (showConfidence)
                 {
-                    scope.ReadImage(NRDInputs::HistoryConfidenceDiffuse).Bind(RHI::InputName("g_DiffConfidence"));
-                    scope.ReadImage(NRDInputs::HistoryConfidenceSpecular).Bind(RHI::InputName("g_SpecConfidence"));
+                    scope.ReadImage(ReSTIRDIConfidence::DiffuseConfidence).Bind(RHI::InputName("g_DiffConfidence"));
+                    scope.ReadImage(ReSTIRDIConfidence::SpecularConfidence).Bind(RHI::InputName("g_SpecConfidence"));
                 }
                 else if (showGradient)
                 {
-                    const auto& gradient = useReference
-                        ? RTXDIGradientReference::FilteredGradient() : LightHistoryConfidence::Gradient;
-                    scope.ReadImage(gradient).Bind(RHI::InputName("g_LightGradient"));
+                    scope.ReadImage(ReSTIRDIConfidence::FilteredGradient()).Bind(RHI::InputName("g_LightGradient"));
                     scope.Sampler(RHI::InputName("g_GradientSampler"), RHI::SamplerState::Create(
                         RHI::FilterMode::Linear, RHI::FilterMode::Linear, RHI::AddressMode::Clamp));
                 }

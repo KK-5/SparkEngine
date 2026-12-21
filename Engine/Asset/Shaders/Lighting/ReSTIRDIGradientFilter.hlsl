@@ -1,4 +1,4 @@
-// A-trous filter over the reference gradients, mirroring RTXDI's FilterGradientsPass: a 3x3
+// A-trous filter over the ReSTIR DI gradients, mirroring RTXDI's FilterGradientsPass: a 3x3
 // triangular kernel whose stride doubles every pass.
 #pragma once
 
