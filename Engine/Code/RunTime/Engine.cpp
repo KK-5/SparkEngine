@@ -78,6 +78,9 @@ namespace Spark
         m_inputSystem = CreateSystem<Input::InputSystem>();
         m_inputSystem->Init();
 
+        m_inputRouter = CreateSystem<UI::InputRouterSystem>();
+        m_inputRouter->Init();
+
         m_dx12Rhi = CreateSystem<RHI::DX12::RHISystem>();
         m_dx12Rhi->Init();
 

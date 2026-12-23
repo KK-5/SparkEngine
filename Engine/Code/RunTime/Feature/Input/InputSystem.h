@@ -21,7 +21,7 @@ namespace Spark::Input
 
         eastl::vector<HashString> Request() const override
         {
-            return {"LogSystem"_hs, "WindowSystem"_hs, "UISystem"_hs};
+            return {"LogSystem"_hs, "WindowSystem"_hs};
         }
 
         HashString GetName() const override
@@ -39,5 +39,6 @@ namespace Spark::Input
 
     private:
         SystemUniquePtr<InputCaptureSystem> m_capturer;
+        Entity m_eventQueueEntity = NullEntity;
     };
 }

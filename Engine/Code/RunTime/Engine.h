@@ -18,6 +18,7 @@
 #include <RHI/System/AsyncUploadSystem.h>
 #include <RHI/System/RHIHandleClearSystem.h>
 #include <Resource/AssetManager.h>
+#include <UI/InputRouterSystem.h>
 #include <UI/ImGui/IconManager.h>
 #include <Mesh/MeshSystem.h>
 #include <Spawn/ModelSpawnResolver.h>
@@ -65,6 +66,7 @@ namespace Spark
         UniquePtr<SpdLogSystem>                      m_logSystem;
         SystemUniquePtr<VFSSystem>                   m_vfs;
         SystemUniquePtr<Input::InputSystem>          m_inputSystem;
+        SystemUniquePtr<UI::InputRouterSystem>       m_inputRouter;
         SystemUniquePtr<HierarchyManager>                m_hierarchyManager;
         SystemUniquePtr<Transform::TransformSystem>  m_transformSystem;
         SystemUniquePtr<Camera::CameraSystem>        m_cameraSystem;

@@ -108,6 +108,30 @@ namespace Editor
         transform->m_rotation.x = Math::Clamp(transform->m_rotation.x, -pitchLimit, pitchLimit);
     }
 
+    void EditorInputSystem::OnMouseScrollEvent(MouseScrollEvent event)
+    {
+        if (m_editorCamera == NullEntity)
+        {
+            return;
+        }
+
+        auto& world = *WorldExecuteContext::Current();
+        auto* transform = world.TryGet<Transform::TransformComponent>(m_editorCamera);
+        if (!transform)
+        {
+            return;
+        }
+
+        const Math::Vector3 rotation(
+            Math::Radians(transform->m_rotation.x),
+            Math::Radians(transform->m_rotation.y),
+            Math::Radians(transform->m_rotation.z));
+        const Math::Quaternion orientation = Math::QuaternionFromEuler(rotation);
+        const Math::Vector3 forward = Math::Normalize(
+            Math::QuaternionToMatrix3X3(orientation) * Math::Vector3(0.f, 0.f, 1.f));
+        transform->m_position += forward * (event.yOffset * m_scrollMoveSpeed);
+    }
+
     void EditorInputSystem::OnKeyboardEvent(KeyboardEvent event)
     {
         bool pressed = (event.state != InputState::Release);

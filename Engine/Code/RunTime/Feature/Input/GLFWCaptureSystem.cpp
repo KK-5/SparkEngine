@@ -1,15 +1,42 @@
 #include "GLFWCaptureSystem.h"
 
+#include <EASTL/utility.h>
+
+#include <ECS/WorldContext.h>
 #include <Log/ILogSystem.h>
 #include <Service/Service.h>
 
 #include "../Window/IWindowSystem.h"
-#include "../UI/UIBaseSystem.h"
 
-#include "Bus/InputEventBus.h"
+#include "InputEventQueue.h"
 
 namespace Spark::Input
 {
+    namespace
+    {
+        template <typename EventT>
+        void PushInputEvent(InputEventType type, EventT&& payload)
+        {
+            auto* world = WorldExecuteContext::Current();
+            if (!world)
+            {
+                return;
+            }
+
+            auto view = world->GetView<InputEventQueue>();
+            if (view.empty())
+            {
+                return;
+            }
+
+            InputEventQueue& queue = world->Get<InputEventQueue>(*view.begin());
+            InputEvent event;
+            event.type = type;
+            event.data = eastl::forward<EventT>(payload);
+            queue.m_events.push_back(eastl::move(event));
+        }
+    }
+
     void GLFWCaptureSystem::InitInternal()
     {
         using namespace Spark::Window;
@@ -41,70 +68,31 @@ namespace Spark::Input
             m_windowCache,
             [](GLFWwindow* window, int button, int action, int mods)
         {
-            GLFWCaptureSystem* thisPointer = static_cast<GLFWCaptureSystem*>(glfwGetWindowUserPointer(window));
-
             MouseButtonEvent event;
             event.button = s_mouseButtonMap[button];
             event.state  = s_inputStateMap[action];
             event.mode   = s_inputModMap.find(mods) != s_inputModMap.end() ? s_inputModMap[mods] : InputMode::Invalid;
 
-            {
-                double x, y;
-                glfwGetCursorPos(window, &x, &y);
-                event.xPos = static_cast<float>(x);
-                event.yPos = static_cast<float>(y);
-            }
+            double x, y;
+            glfwGetCursorPos(window, &x, &y);
+            event.xPos = static_cast<float>(x);
+            event.yPos = static_cast<float>(y);
 
-            // A press is routed to one side or the other. A release goes to BOTH, always:
-            // losing a press only means an interaction never starts, while losing a release
-            // leaves whoever saw the press believing the button is still down forever. The
-            // two costs are not symmetric, and the answer can differ between the press and
-            // the release of the same click -- the cursor moves in between.
-            const bool released = (event.state == InputState::Release);
-
-            if (!released)
-            {
-                if (auto ui = Service<UI::UIBaseSystem>::Get())
-                {
-                    if (ui->WantCaptureMouse())
-                    {
-                        InputEventBus::Event(InputBusId::EditorUI, &InputEventBus::Events::OnMouseButtonEvent, event);
-                        return;
-                    }
-                }
-            }
-            else
-            {
-                InputEventBus::Event(InputBusId::EditorUI, &InputEventBus::Events::OnMouseButtonEvent, event);
-            }
-
-            InputEventBus::Event(InputBusId::Editor, &InputEventBus::Events::OnMouseButtonEvent, event);
+            PushInputEvent(InputEventType::MouseButton, event);
         });
     }
 
     void GLFWCaptureSystem::CaptureMouseCursorPosEvent()
     {
         glfwSetCursorPosCallback(
-            m_windowCache, 
-            [](GLFWwindow* window, double x, double y) 
+            m_windowCache,
+            [](GLFWwindow*, double x, double y)
         {
-            GLFWCaptureSystem* thisPointer = static_cast<GLFWCaptureSystem*>(glfwGetWindowUserPointer(window));
-
             MouseCursorPosEvent event;
-            event.xPos = (float)x;
-            event.yPos = (float)y;
+            event.xPos = static_cast<float>(x);
+            event.yPos = static_cast<float>(y);
 
-            InputEventBus::Event(InputBusId::EditorUI, &InputEventBus::Events::OnMouseCursorPosEvent, event);
-
-            if (auto ui = Service<UI::UIBaseSystem>::Get())
-            {
-                if (ui->WantCaptureMouse())
-                {
-                    return;
-                }
-            }
-
-            InputEventBus::Event(InputBusId::Editor, &InputEventBus::Events::OnMouseCursorPosEvent, event);
+            PushInputEvent(InputEventType::MouseCursorPos, event);
         });
     }
 
@@ -112,53 +100,28 @@ namespace Spark::Input
     {
         glfwSetScrollCallback(
             m_windowCache,
-            [](GLFWwindow* window, double xOffset, double yOffset)
+            [](GLFWwindow*, double xOffset, double yOffset)
         {
-            GLFWCaptureSystem* thisPointer = static_cast<GLFWCaptureSystem*>(glfwGetWindowUserPointer(window));
-
             MouseScrollEvent event;
-            event.xOffset = (float)xOffset;
-            event.yOffset = (float)yOffset;
+            event.xOffset = static_cast<float>(xOffset);
+            event.yOffset = static_cast<float>(yOffset);
 
-            if (auto ui = Service<UI::UIBaseSystem>::Get())
-            {
-                if (ui->WantCaptureMouse())
-                {
-                    InputEventBus::Event(InputBusId::EditorUI, &InputEventBus::Events::OnMouseScrollEvent, event);
-                    return;
-                }
-            }
-
-            InputEventBus::Event(InputBusId::Editor, &InputEventBus::Events::OnMouseScrollEvent, event);
+            PushInputEvent(InputEventType::MouseScroll, event);
         });
     }
 
-    void GLFWCaptureSystem::CaptureKeyboardEvent()   
+    void GLFWCaptureSystem::CaptureKeyboardEvent()
     {
         glfwSetKeyCallback(
             m_windowCache,
-            [](GLFWwindow* window, int key, int scancode, int action, int mods)
+            [](GLFWwindow*, int key, int, int action, int mods)
         {
-            GLFWCaptureSystem* thisPointer = static_cast<GLFWCaptureSystem*>(glfwGetWindowUserPointer(window));
-
             KeyboardEvent event;
             event.button = s_inputKeyMap.find(key) != s_inputKeyMap.end() ? s_inputKeyMap[key] : Key::Invalid;
             event.state  = s_inputStateMap[action];
             event.mode   = s_inputModMap.find(mods) != s_inputModMap.end() ? s_inputModMap[mods] : InputMode::Invalid;
 
-            // Keyboard routing asks about the keyboard. Asking WantCaptureMouse instead made
-            // it depend on where the cursor happened to be, so typing into a field while the
-            // cursor sat over the scene drove the camera at the same time.
-            if (auto ui = Service<UI::UIBaseSystem>::Get())
-            {
-                if (ui->WantCaptureKeyboard())
-                {
-                    InputEventBus::Event(InputBusId::EditorUI, &InputEventBus::Events::OnKeyboardEvent, event);
-                    return;
-                }
-            }
-
-            InputEventBus::Event(InputBusId::Editor, &InputEventBus::Events::OnKeyboardEvent, event);
+            PushInputEvent(InputEventType::Keyboard, event);
         });
     }
 
@@ -166,27 +129,23 @@ namespace Spark::Input
     {
         glfwSetWindowCloseCallback(
             m_windowCache,
-            [](GLFWwindow* window)
+            [](GLFWwindow*)
         {
-            GLFWCaptureSystem* thisPointer = static_cast<GLFWCaptureSystem*>(glfwGetWindowUserPointer(window));
-
-            InputEventBus::Broadcast(&InputEventBus::Events::OnWindowCloseEvnet);
+            PushInputEvent(InputEventType::WindowClose, WindowCloseEvent{});
         });
     }
 
     void GLFWCaptureSystem::CaptureWindowResizeEvent()
     {
         glfwSetWindowSizeCallback(
-            m_windowCache, 
-        [](GLFWwindow* window, int width, int height) 
+            m_windowCache,
+            [](GLFWwindow*, int width, int height)
         {
-            GLFWCaptureSystem* thisPointer = static_cast<GLFWCaptureSystem*>(glfwGetWindowUserPointer(window));
-
             WindowResizeEvent event;
             event.width = width;
             event.height = height;
 
-            InputEventBus::Broadcast(&InputEventBus::Events::OnWindowResizeEvent, event);
+            PushInputEvent(InputEventType::WindowResize, event);
         });
     }
 }

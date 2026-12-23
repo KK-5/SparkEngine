@@ -2,6 +2,7 @@ set(TARGET_NAME SparkUI)
 
 set(SOURCES
     UIBaseSystem.cpp
+    InputRouterSystem.cpp
     ImGui/SparkImGui.cpp
     ImGui/IconManager.cpp
 )
@@ -18,6 +19,7 @@ target_compile_definitions(${TARGET_NAME}
 target_link_libraries(${TARGET_NAME}
     PUBLIC
         SparkCore
+        SparkInput
         ImGui
         SparkRHI
         SparkAssetManager

@@ -31,12 +31,13 @@ namespace Editor
 
         inline unsigned int GetTickOrder() const override
         {
-            return static_cast<unsigned int>(Spark::TickOrder::TICK_INPUT) + 1;
+            return static_cast<unsigned int>(Spark::TickOrder::TICK_INPUT) + 2;
         }
 
         // InputEventBus
         void OnMouseButtonEvent(Spark::Input::MouseButtonEvent event) override;
         void OnMouseCursorPosEvent(Spark::Input::MouseCursorPosEvent event) override;
+        void OnMouseScrollEvent(Spark::Input::MouseScrollEvent event) override;
         void OnKeyboardEvent(Spark::Input::KeyboardEvent event) override;
 
     private:
@@ -46,8 +47,9 @@ namespace Editor
         //! routed to this handler (EditorUI::WantCaptureMouse keeps the panels' for itself).
         void RequestPick(float screenX, float screenY);
 
-        float m_moveSpeed    = 10.f;
-        float m_rotateSpeed  = 0.1f;
+        float m_moveSpeed       = 10.f;
+        float m_rotateSpeed     = 0.1f;
+        float m_scrollMoveSpeed = 1.f;
 
         bool m_keyW = false;
         bool m_keyA = false;

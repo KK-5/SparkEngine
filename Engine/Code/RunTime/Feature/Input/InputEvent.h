@@ -1,5 +1,7 @@
 #pragma once
 
+#include <EASTL/variant.h>
+
 namespace Spark::Input
 {
     enum class InputDevivce
@@ -41,7 +43,8 @@ namespace Spark::Input
         AlphanumericR,
         AlphanumericS,
         AlphanumericW,
-        Space
+        Space,
+        Count
     };
 
     struct MouseButtonEvent
@@ -77,5 +80,27 @@ namespace Spark::Input
     struct WindowResizeEvent
     {
         int width, height;
+    };
+
+    enum class InputEventType
+    {
+        MouseButton,
+        MouseCursorPos,
+        MouseScroll,
+        Keyboard,
+        WindowClose,
+        WindowResize,
+    };
+
+    struct InputEvent
+    {
+        InputEventType type = InputEventType::MouseButton;
+        eastl::variant<
+            MouseButtonEvent,
+            MouseCursorPosEvent,
+            MouseScrollEvent,
+            KeyboardEvent,
+            WindowCloseEvent,
+            WindowResizeEvent> data;
     };
 }

@@ -1,14 +1,20 @@
 #include "InputSystem.h"
 
-#include <Log/ILogSystem.h>
+#include <ECS/Common.h>
 
 #include "GLFWCaptureSystem.h"
-#include "Bus/InputEventBus.h"
+#include "InputEventQueue.h"
 
 namespace Spark::Input
 {
     void InputSystem::InitInternal()
     {
+        if (auto* world = WorldExecuteContext::Current())
+        {
+            m_eventQueueEntity = world->CreateEntity("InputEventQueue");
+            world->Add<InputEventQueue>(m_eventQueueEntity);
+        }
+
         m_capturer = CreateSystem<GLFWCaptureSystem>();
         m_capturer->Init();
 
@@ -17,12 +23,13 @@ namespace Spark::Input
 
     void InputSystem::ShutdownInternal()
     {
-        if (InputEventBus::HasHandlers())
-        {
-            LOG_WARN("[InputSystem] The input event processing system is not disconnected");
-        }
-
         TickBus::Handler::BusDisconnect();
+
+        if (auto* world = WorldExecuteContext::Current(); world && world->Valid(m_eventQueueEntity))
+        {
+            world->DestoryEntity(m_eventQueueEntity);
+        }
+        m_eventQueueEntity = NullEntity;
     }
 
     void InputSystem::OnTick(const FrameTime& /*time*/)
