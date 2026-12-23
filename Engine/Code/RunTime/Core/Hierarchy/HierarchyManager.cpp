@@ -313,36 +313,32 @@ namespace Spark
             storage.Add<Hierarchy>(prevSibling);
         }
 
-        // No listener will finish the job on a storage, so both halves happen here: out of the old
-        // position first, then into the new one.
-        //
-        // The entity keeps its own firstChild across the move: RemoveEntityInternal lifts the
-        // children out and only AddEntityInternal puts them back, and it finds them through that
-        // field.
-        Hierarchy hierarchy;
-        if (storage.Has<Hierarchy>(entity))
-        {
-            hierarchy = storage.Get<Hierarchy>(entity);
-            RemoveEntityInternal(storage, hierarchy);
-        }
+        const bool hadHierarchy = storage.Has<Hierarchy>(entity);
+        const Hierarchy previous = hadHierarchy ? storage.Get<Hierarchy>(entity) : Hierarchy{};
 
+        Hierarchy hierarchy = previous;
         hierarchy.parent = parent;
         hierarchy.prevSibling = prevSibling;
         hierarchy.nextSibling = prevSibling != NullEntity
             ? storage.Get<Hierarchy>(prevSibling).nextSibling
             : storage.Get<Hierarchy>(parent).firstChild;
 
-        // The world path pays for this check through the event it shares with hand-authored
-        // Hierarchy components. Here it is the only thing standing between a caller's bad argument
-        // -- a prevSibling that is not a child of parent -- and a corrupted list.
         if (!Valid(storage, hierarchy))
         {
             LOG_ERROR("[HierarchyManager] SetParent: hierarchy is invalid, the entity was not attached");
             return;
         }
 
-        storage.AddOrReplace<Hierarchy>(entity, hierarchy);
-        AddEntityInternal(storage, entity);
+        if (hadHierarchy)
+        {
+            DetachNode(storage, entity, previous, DetachPolicy::KeepChildren);
+        }
+        else
+        {
+            storage.Add<Hierarchy>(entity);
+        }
+
+        AttachNode(storage, entity, parent, prevSibling);
     }
 
     void HierarchyManager::PatchEntityHierarchy(Entity entity, eastl::function<void(Entity)> func)
@@ -469,123 +465,156 @@ namespace Spark
         }
     }
 
-    void HierarchyManager::RemoveEntityInternal(ContextStorage<Entity>& context, const Hierarchy& hierarchy)
+    void HierarchyManager::DetachNode(ContextStorage<Entity>& context, Entity entity, const Hierarchy& hierarchy,
+        DetachPolicy policy)
     {
-        Entity parent = hierarchy.parent;
-        Entity prevSibling = hierarchy.prevSibling;
-        Entity nextSibling = hierarchy.nextSibling;
-        Entity firstChild = hierarchy.firstChild;
+        const Entity parent = hierarchy.parent;
+        const Entity prevSibling = hierarchy.prevSibling;
+        const Entity nextSibling = hierarchy.nextSibling;
+        const Entity firstChild = hierarchy.firstChild;
+        const bool promoteChildren = policy == DetachPolicy::PromoteChildren;
 
-        if (parent != NullEntity)
+        if (promoteChildren && firstChild != NullEntity)
         {
-            if (prevSibling == NullEntity)
+            Entity lastChild = firstChild;
+            for (Entity child = firstChild; child != NullEntity;)
             {
-                auto& parentHier = context.Get<Hierarchy>(parent);
-                parentHier.firstChild = nextSibling;
+                auto& childHier = context.Get<Hierarchy>(child);
+                const Entity childNext = childHier.nextSibling;
+                childHier.parent = parent;
+                lastChild = child;
+                child = childNext;
             }
-        }
 
-        // 子节点上升至父节点的子节点
-        Entity cur = firstChild;
-        Entity first = cur;
-        Entity last = cur;
-        bool isFirst = true;
-        ForEachChild(context, hierarchy, [&](Entity child){
-            auto& curHier = context.Get<Hierarchy>(child);
-            if (isFirst && parent != NullEntity)
+            if (parent != NullEntity)
             {
-                auto& parentHier =  context.Get<Hierarchy>(parent);
-                if (parentHier.firstChild == NullEntity)
+                if (prevSibling != NullEntity)
                 {
-                    parentHier.firstChild = child;
+                    context.Get<Hierarchy>(prevSibling).nextSibling = firstChild;
                 }
-                isFirst = false;
-            }
-            curHier.parent = parent;
-            
-            if (curHier.parent == NullEntity && !context.Has<HierarchyRootTag>(child))
-            {
-                context.Add<HierarchyRootTag>(child);
-            }
+                else
+                {
+                    context.Get<Hierarchy>(parent).firstChild = firstChild;
+                }
 
-            last = child;
-        });
+                context.Get<Hierarchy>(firstChild).prevSibling = prevSibling;
+                context.Get<Hierarchy>(lastChild).nextSibling = nextSibling;
 
-        if (prevSibling != NullEntity)
-        {
-            auto& prevSiblingHier = context.Get<Hierarchy>(prevSibling);
-            if (first != NullEntity)
-            {
-                auto& firstHier = context.Get<Hierarchy>(first);
-                firstHier.prevSibling = prevSibling;
-                prevSiblingHier.nextSibling = first;
+                if (nextSibling != NullEntity)
+                {
+                    context.Get<Hierarchy>(nextSibling).prevSibling = lastChild;
+                }
             }
             else
             {
-                prevSiblingHier.nextSibling = nextSibling;
+                for (Entity child = firstChild; child != NullEntity;)
+                {
+                    auto& childHier = context.Get<Hierarchy>(child);
+                    const Entity childNext = childHier.nextSibling;
+                    childHier.prevSibling = NullEntity;
+                    childHier.nextSibling = NullEntity;
+                    child = childNext;
+                }
             }
+        }
+        else if (parent != NullEntity)
+        {
+            if (prevSibling != NullEntity)
+            {
+                context.Get<Hierarchy>(prevSibling).nextSibling = nextSibling;
+            }
+            else
+            {
+                context.Get<Hierarchy>(parent).firstChild = nextSibling;
+            }
+
+            if (nextSibling != NullEntity)
+            {
+                context.Get<Hierarchy>(nextSibling).prevSibling = prevSibling;
+            }
+        }
+
+        auto& entityHier = context.Get<Hierarchy>(entity);
+        entityHier.parent = NullEntity;
+        entityHier.prevSibling = NullEntity;
+        entityHier.nextSibling = NullEntity;
+        if (promoteChildren)
+        {
+            entityHier.firstChild = NullEntity;
+        }
+    }
+
+    void HierarchyManager::AttachNode(ContextStorage<Entity>& context, Entity entity, Entity parent,
+        Entity prevSibling, Entity nextSiblingHint)
+    {
+        auto& entityHier = context.Get<Hierarchy>(entity);
+        if (parent == NullEntity)
+        {
+            entityHier.parent = NullEntity;
+            entityHier.prevSibling = NullEntity;
+            entityHier.nextSibling = NullEntity;
+            return;
+        }
+
+        Entity nextSibling;
+        if (prevSibling == NullEntity && nextSiblingHint != NullEntity)
+        {
+            prevSibling = context.Get<Hierarchy>(nextSiblingHint).prevSibling;
+            nextSibling = nextSiblingHint;
+        }
+        else if (prevSibling != NullEntity)
+        {
+            nextSibling = context.Get<Hierarchy>(prevSibling).nextSibling;
+        }
+        else
+        {
+            nextSibling = context.Get<Hierarchy>(parent).firstChild;
+        }
+
+        entityHier.parent = parent;
+        entityHier.prevSibling = prevSibling;
+        entityHier.nextSibling = nextSibling;
+
+        if (prevSibling != NullEntity)
+        {
+            context.Get<Hierarchy>(prevSibling).nextSibling = entity;
+        }
+        else
+        {
+            context.Get<Hierarchy>(parent).firstChild = entity;
         }
 
         if (nextSibling != NullEntity)
         {
-            auto& nextSiblingHier = context.Get<Hierarchy>(nextSibling);
-            if (last != NullEntity)
-            {
-                auto& lastHier = context.Get<Hierarchy>(last);
-                lastHier.nextSibling = nextSibling;
-                nextSiblingHier.prevSibling = last;
-            }
-            else
-            {
-                nextSiblingHier.prevSibling = prevSibling;
-            }
+            context.Get<Hierarchy>(nextSibling).prevSibling = entity;
         }
+    }
+
+    void HierarchyManager::RemoveEntityInternal(ContextStorage<Entity>& context, Entity entity, Hierarchy hierarchy)
+    {
+        if (hierarchy.parent == NullEntity)
+        {
+            ForEachChild(context, hierarchy, [&](Entity child)
+            {
+                if (!context.Has<HierarchyRootTag>(child))
+                {
+                    context.Add<HierarchyRootTag>(child);
+                }
+            });
+        }
+
+        DetachNode(context, entity, hierarchy, DetachPolicy::PromoteChildren);
     }
 
     void HierarchyManager::AddEntityInternal(ContextStorage<Entity>& context, Entity entity)
     {
         const auto hier = context.Get<Hierarchy>(entity);
 
-        Entity parent = hier.parent;
-        Entity prevSibling = hier.prevSibling;
-        Entity nextSibling = hier.nextSibling;
-        Entity firstChild = hier.firstChild;
+        AttachNode(context, entity, hier.parent, hier.prevSibling, hier.nextSibling);
 
-        if (parent != NullEntity)
+        if (hier.parent != NullEntity && context.Has<HierarchyRootTag>(entity))
         {
-            // 插入至第一个子节点
-            if (prevSibling == NullEntity)
-            {
-                auto& parentHier = context.Get<Hierarchy>(parent);
-                parentHier.firstChild = entity;
-            }
-
-            if (context.Has<HierarchyRootTag>(entity))
-            {
-                context.Remove<HierarchyRootTag>(entity);
-            }
-        }
-
-        if (prevSibling == NullEntity && nextSibling != NullEntity)
-        {
-            prevSibling = context.Get<Hierarchy>(nextSibling).prevSibling;
-        }
-
-        if (prevSibling != NullEntity && nextSibling == NullEntity)
-        {
-            nextSibling = context.Get<Hierarchy>(prevSibling).nextSibling;
-        }
-
-        if (prevSibling != NullEntity)
-        {
-            auto& prevSiblingHier = context.Get<Hierarchy>(prevSibling);
-            prevSiblingHier.nextSibling = entity;
-        }
-
-        if (nextSibling != NullEntity)
-        {
-            auto& nextSiblingHier = context.Get<Hierarchy>(nextSibling);
-            nextSiblingHier.prevSibling = entity;
+            context.Remove<HierarchyRootTag>(entity);
         }
 
         bool isFirst = true;
@@ -602,9 +631,7 @@ namespace Spark
                 Entity prev = curHier.prevSibling;
                 if (prev != NullEntity)
                 {
-                    auto& hier = context.Get<Hierarchy>(prev);
-                    hier.nextSibling = NullEntity;
-                    Entity oldParent = hier.parent;
+                    context.Get<Hierarchy>(prev).nextSibling = NullEntity;
                 }
                 curHier.prevSibling = NullEntity;
                 isFirst = false;
@@ -668,9 +695,9 @@ namespace Spark
     void HierarchyManager::OnComponentWillUpdate(Entity entity)
     {
         auto& context = *WorldExecuteContext::Current();
-        const auto& oldHier = context.Get<Hierarchy>(entity);
+        const auto oldHier = context.Get<Hierarchy>(entity);
 
-        RemoveEntityInternal(context, oldHier);
+        DetachNode(context, entity, oldHier, DetachPolicy::KeepChildren);
     }
 
     void HierarchyManager::OnComponentUpdated(Entity entity)
@@ -696,9 +723,8 @@ namespace Spark
     void HierarchyManager::OnComponentDestory(Entity entity)
     {
         auto& context = *WorldExecuteContext::Current();
-        const auto& hier = context.Get<Hierarchy>(entity);
-        RemoveEntityInternal(context, hier);
-        
+        RemoveEntityInternal(context, entity, context.Get<Hierarchy>(entity));
+
         if (context.Has<HierarchyRootTag>(entity))
         {
             context.Remove<HierarchyRootTag>(entity);

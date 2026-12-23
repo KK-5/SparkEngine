@@ -317,6 +317,79 @@ TEST_F(HierarchyManagerTest, SetParent)
     CheckHierarchy(context, ent3, ent2, NullEntity, NullEntity, NullEntity);
 }
 
+TEST_F(HierarchyManagerTest, MoveNodeKeepsItsChildren)
+{
+    eastl::array<Entity, 4> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity oldParent = entities[0];
+    const Entity node = entities[1];
+    const Entity child = entities[2];
+    const Entity newParent = entities[3];
+
+    hierarchy->SetParent(child, node);
+    hierarchy->SetParent(node, oldParent);
+    hierarchy->SetParent(node, newParent);
+
+    CheckHierarchy(context, oldParent, NullEntity, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, node, newParent, child, NullEntity, NullEntity);
+    CheckHierarchy(context, child, node, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, newParent, NullEntity, node, NullEntity, NullEntity);
+}
+
+TEST_F(HierarchyManagerTest, RemoveFirstChildWithNextSiblingPromotesChildren)
+{
+    eastl::array<Entity, 4> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity parent = entities[0];
+    const Entity node = entities[1];
+    const Entity child = entities[2];
+    const Entity next = entities[3];
+
+    hierarchy->SetParent(child, node);
+    hierarchy->SetParent(node, parent);
+    hierarchy->SetParent(next, parent, node);
+
+    CheckHierarchy(context, parent, NullEntity, node, NullEntity, NullEntity);
+    CheckHierarchy(context, node, parent, child, NullEntity, next);
+    CheckHierarchy(context, child, node, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, next, parent, NullEntity, node, NullEntity);
+
+    context.Remove<Hierarchy>(node);
+
+    CheckHierarchy(context, parent, NullEntity, child, NullEntity, NullEntity);
+    CheckHierarchy(context, child, parent, NullEntity, NullEntity, next);
+    CheckHierarchy(context, next, parent, NullEntity, child, NullEntity);
+}
+
+TEST_F(HierarchyManagerTest, RemoveRootPromotesChildren)
+{
+    eastl::array<Entity, 3> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity root = entities[0];
+    const Entity first = entities[1];
+    const Entity second = entities[2];
+
+    hierarchy->AddEntity(root);
+    hierarchy->SetParent(first, root);
+    hierarchy->SetParent(second, root, first);
+
+    context.Remove<Hierarchy>(root);
+
+    CheckHierarchy(context, first, NullEntity, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, second, NullEntity, NullEntity, NullEntity, NullEntity);
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(first));
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(second));
+}
+
 /**
  * @brief Test entity hierarchy
  * 
