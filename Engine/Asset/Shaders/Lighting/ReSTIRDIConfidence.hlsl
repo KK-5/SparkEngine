@@ -23,7 +23,7 @@ RWTexture2D<float>  g_SpecConfidence             : register(u1, space2);
 float2 GradientToConfidence(float2 relative)
 {
     // At this relative change, confidence is halfway between the floor and full history.
-    const float scale = 0.01;
+    const float scale = 0.001;
     const float minConfidence = 0.02;
     const float2 x = relative / scale;
     return minConfidence + (1.0 - minConfidence) / (1.0 + x * x);
