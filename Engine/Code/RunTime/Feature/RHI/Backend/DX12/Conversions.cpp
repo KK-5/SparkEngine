@@ -847,14 +847,28 @@ namespace Spark::RHI::DX12
         }
         else
         {
-            // DEPTH_STENCIL_READ admits no shader read: a depth test that is also sampled is GENERIC_READ.
+            // DEPTH_STENCIL_READ admits no shader read: a depth test that is also sampled is a
+            // combined read. GENERIC_READ covers SHADER_RESOURCE and COPY_SOURCE only; a
+            // combination including a direct-only read (depth, resolve source, shading-rate
+            // source) needs DIRECT_QUEUE_GENERIC_READ, which adds those on a direct queue.
+            // That holds even for an image shared with Compute: a queue handoff goes through
+            // COMMON (See CommandList::QueueRelease / QueueAcquire), never through this layout.
             allowed = AccessFlags::DepthStencilRead | k_shaderRead | AccessFlags::TransferRead
                 | AccessFlags::ResolveRead | AccessFlags::ShadingRateRead;
             const uint32_t readKinds = static_cast<uint32_t>(has(AccessFlags::DepthStencilRead)) + has(k_shaderRead)
                 + has(AccessFlags::TransferRead) + has(AccessFlags::ResolveRead) + has(AccessFlags::ShadingRateRead);
             if (readKinds > 1)
             {
-                layout = perQueue(D3D12_BARRIER_LAYOUT_GENERIC_READ, D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ, D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ);
+                const bool directOnlyRead = has(AccessFlags::DepthStencilRead | AccessFlags::ResolveRead
+                    | AccessFlags::ShadingRateRead);
+                if (directOnlyRead)
+                {
+                    layout = D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ;
+                }
+                else
+                {
+                    layout = perQueue(D3D12_BARRIER_LAYOUT_GENERIC_READ, D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ, D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ);
+                }
             }
             else if (has(AccessFlags::DepthStencilRead))
             {
