@@ -169,6 +169,8 @@ namespace Spark::Spawn
               Transform::TransformComponent,
               Mesh::MeshComponent,
               Material::MaterialComponent,
-              Hierarchy>(context, BuildModelStaging(model));
+              Hierarchy>(context, BuildModelStaging(model), MergeRecords::Keep);
+        SyncRootTags(context, context.GetView<MergedFrom<Entity>>());
+        ClearMergeRecords(context);
     }
 }

@@ -16,6 +16,7 @@
 #include <ECS/Merge/ContextMerge.h>
 #include <ECS/StagingContext.h>
 #include <Hierarchy/HierarchyComponent.h>
+#include <Hierarchy/HierarchyUtility.h>
 #include <Log/ILogSystem.h>
 #include <Reflection/TypeRegistry.h>
 #include <HashString/HashString.h>
@@ -359,7 +360,9 @@ namespace Spark::Scene
             // identifiers the file used, which this merge may have moved.
             Merge(materials, eastl::move(materialStaging), MergeRecords::Keep);
             TranslateMaterialRefs(materials, worldStaging);
-            Merge(world, eastl::move(worldStaging));
+            Merge(world, eastl::move(worldStaging), MergeRecords::Keep);
+            SyncRootTags(world, world.GetView<MergedFrom<Entity>>());
+            ClearMergeRecords(world);
             ClearMergeRecords(materials);
         }
 

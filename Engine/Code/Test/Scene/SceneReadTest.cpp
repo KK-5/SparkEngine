@@ -24,8 +24,8 @@ using namespace Spark;
 
 namespace
 {
-    //! A live pair of contexts with the hierarchy manager watching, which is what a scene is
-    //! read into: the tree is rebuilt by the batch event, not by the reader.
+    //! A live pair of contexts with the hierarchy manager watching. The tree arrives as a
+    //! consistent snapshot and the importer syncs root tags.
     class SceneReadTest : public ::testing::Test
     {
     protected:
@@ -99,7 +99,7 @@ TEST_F(SceneReadTest, AScenePutBackIsTheSameScene)
     // Same text, so the same entities carry the same components under the same identifiers.
     EXPECT_EQ(Write().dump(), before.dump());
 
-    // The tree was rebuilt by the batch event, not written into the file as a tag.
+    // The tree comes from the merged snapshot; root tags are applied by the importer.
     EXPECT_TRUE(world.Has<HierarchyRootTag>(root));
     EXPECT_FALSE(world.Has<HierarchyRootTag>(child));
     EXPECT_EQ(Child(world, root), child);

@@ -501,6 +501,7 @@ TEST_F(MergeSceneTest, MergePreservesAnAlreadyLinkedTree)
     staging.Add<Hierarchy>(child, Hierarchy{parent, NullEntity, NullEntity, NullEntity});
 
     Merge<MergeMatch::Any, MergeMapping::Remap, Hierarchy>(world, eastl::move(staging), MergeRecords::Keep);
+    SyncRootTags(world, world.GetView<MergedFrom<Entity>>());
     const auto result = MergedBatch(world);
 
     // Dispatching one Construct per entity would have failed validation on the child and dropped
@@ -530,6 +531,7 @@ TEST_F(MergeSceneTest, TheBatchIsLinkedUnderAnExistingParentAfterTheMerge)
     staging.Add<Hierarchy>(incoming);
 
     Merge<MergeMatch::Any, MergeMapping::Remap, Hierarchy>(world, eastl::move(staging), MergeRecords::Keep);
+    SyncRootTags(world, world.GetView<MergedFrom<Entity>>());
     const auto result = MergedBatch(world);
 
     ASSERT_EQ(result.size(), 1u);
@@ -674,10 +676,11 @@ TEST_F(MergeSceneTest, SetParentBuildsATreeInStaging)
     EXPECT_EQ(staging.Get<Hierarchy>(first).prevSibling, second);
     EXPECT_EQ(staging.Get<Hierarchy>(first).parent, root);
 
-    // A staging context carries no root tags; the world adds them on arrival.
+    // A staging context carries no root tags; the importer syncs them after arrival.
     EXPECT_FALSE(staging.Has<HierarchyRootTag>(root));
 
     Merge<MergeMatch::Any, MergeMapping::Remap, Hierarchy>(world, eastl::move(staging), MergeRecords::Keep);
+    SyncRootTags(world, world.GetView<MergedFrom<Entity>>());
     const auto result = MergedBatch(world);
 
     ASSERT_EQ(result.size(), 3u);
@@ -736,6 +739,7 @@ TEST_F(MergeSceneTest, MergeATreeIntoANonEmptyWorld)
     staging.Add<Hierarchy>(child, Hierarchy{parent, NullEntity, NullEntity, NullEntity});
 
     Merge<MergeMatch::Any, MergeMapping::Remap, Hierarchy>(world, eastl::move(staging), MergeRecords::Keep);
+    SyncRootTags(world, world.GetView<MergedFrom<Entity>>());
     const auto result = MergedBatch(world);
 
     ASSERT_EQ(result.size(), 2u);
@@ -815,6 +819,7 @@ TEST_F(MergeSceneTest, MergeAModelShapedTree)
 
     Merge<MergeMatch::Any, MergeMapping::Remap, Name, Hierarchy>(
         world, eastl::move(staging), MergeRecords::Keep);
+    SyncRootTags(world, world.GetView<MergedFrom<Entity>>());
     const auto result = MergedBatch(world);
     ASSERT_EQ(result.size(), 3u);
 

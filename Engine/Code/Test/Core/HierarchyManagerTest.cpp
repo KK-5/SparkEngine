@@ -139,184 +139,89 @@ TEST_F(HierarchyManagerTest, PendingIsInvisibleUntilFlush)
     EXPECT_FALSE(context.Has<Hierarchy>(ent));
 }
 
-TEST_F(HierarchyManagerTest, HierarchyComponentConstruct)
-{
-    eastl::array<Entity, 3> entities;
-    context.CreateEntity(entities.begin(), entities.end());
-    auto ent0 = entities[0];
-    auto ent1 = entities[1];
-    auto ent2 = entities[2];
-
-    // invalid component
-    Hierarchy invalid;
-    invalid.parent = ent0;
-    context.Add<Hierarchy>(ent1, invalid);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 0);
-    EXPECT_FALSE(context.Has<Hierarchy>(ent0));
-    EXPECT_FALSE(context.Has<Hierarchy>(ent1));
-    context.Remove<Hierarchy>(ent1);
-
-    // valid component
-    Hierarchy com0;
-    context.Add<Hierarchy>(ent0, com0);
-    Hierarchy com1;
-    com1.parent = ent0;
-    context.Add<Hierarchy>(ent1, com1);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 2);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    CheckHierarchy(context, ent0, NullEntity, ent1, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, ent0, NullEntity, NullEntity, NullEntity);
-
-    // invalid conponent
-    Hierarchy invalidCom2;
-    invalidCom2.parent = ent0;
-    context.Add<Hierarchy>(ent2, invalidCom2);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 2);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    EXPECT_FALSE(context.Has<Hierarchy>(ent2));
-    context.Remove<Hierarchy>(ent2);
-
-    Hierarchy com2;
-    com2.parent = ent0;
-    com2.nextSibling = ent1;
-    context.Add<Hierarchy>(ent2, com2);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 3);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent2));
-    CheckHierarchy(context, ent0, NullEntity, ent2, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, ent0, NullEntity, ent2, NullEntity);
-    CheckHierarchy(context, ent2, ent0, NullEntity, NullEntity, ent1);
-
-    context.Remove<Hierarchy>(ent2);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 2);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    EXPECT_FALSE(context.Has<Hierarchy>(ent2));
-    CheckHierarchy(context, ent0, NullEntity, ent1, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, ent0, NullEntity, NullEntity, NullEntity);
-
-    com2.parent = ent1;
-    com2.nextSibling = NullEntity;
-    context.Add<Hierarchy>(ent2, com2);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 3);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent2));
-    CheckHierarchy(context, ent0, NullEntity, ent1, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, ent0, ent2, NullEntity, NullEntity);
-    CheckHierarchy(context, ent2, ent1, NullEntity, NullEntity, NullEntity);
-}
-
-TEST_F(HierarchyManagerTest, HierarchyComponentUpdate)
-{
-    eastl::array<Entity, 3> entities;
-    context.CreateEntity(entities.begin(), entities.end());
-    auto ent0 = entities[0];
-    auto ent1 = entities[1];
-    auto ent2 = entities[2];
-
-    Hierarchy com0;
-    context.Add<Hierarchy>(ent0, com0);
-    Hierarchy com1;
-    com1.parent = ent0;
-    context.Add<Hierarchy>(ent1, com1);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 2);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    CheckHierarchy(context, ent0, NullEntity, ent1, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, ent0, NullEntity, NullEntity, NullEntity);
-
-    Hierarchy newCom1;
-    newCom1.parent = NullEntity;
-    context.Replace<Hierarchy>(ent1, newCom1);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 2);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    CheckHierarchy(context, ent0, NullEntity, NullEntity, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, NullEntity, NullEntity, NullEntity, NullEntity);
-
-    Hierarchy com2;
-    com2.parent = ent0;
-    context.Add<Hierarchy>(ent2, com2);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 3);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent2));
-    CheckHierarchy(context, ent0, NullEntity, ent2, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, NullEntity, NullEntity, NullEntity, NullEntity);
-    CheckHierarchy(context, ent2, ent0, NullEntity, NullEntity, NullEntity);
-
-    Hierarchy newCom2;
-    com2.parent = ent1;
-    context.Replace<Hierarchy>(ent2, com2);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 3);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent2));
-    CheckHierarchy(context, ent0, NullEntity, NullEntity, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, NullEntity, ent2, NullEntity, NullEntity);
-    CheckHierarchy(context, ent2, ent1, NullEntity, NullEntity, NullEntity);
-
-    Hierarchy newerCom2;
-    context.Replace<Hierarchy>(ent2, newerCom2);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 3);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent2));
-    CheckHierarchy(context, ent0, NullEntity, NullEntity, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, NullEntity, NullEntity, NullEntity, NullEntity);
-    CheckHierarchy(context, ent2, NullEntity, NullEntity, NullEntity, NullEntity);
-}
-
-TEST_F(HierarchyManagerTest, HierarchyComponentDestory)
+TEST_F(HierarchyManagerTest, DestoryEntityUnlinksCommittedNode)
 {
     eastl::array<Entity, 4> entities;
     context.CreateEntity(entities.begin(), entities.end());
-    auto ent0 = entities[0];
-    auto ent1 = entities[1];
-    auto ent2 = entities[2];
-    auto ent3 = entities[3];
+    const Entity parent = entities[0];
+    const Entity node = entities[1];
+    const Entity child = entities[2];
+    const Entity next = entities[3];
 
-    Hierarchy com0;
-    context.Add<Hierarchy>(ent0, com0);
-    Hierarchy com1;
-    com1.parent = ent0;
-    context.Add<Hierarchy>(ent1, com1);
-    Hierarchy com2;
-    com2.parent = ent1;
-    context.Add<Hierarchy>(ent2, com2);
-    Hierarchy com3;
-    com3.parent = ent1;
-    com3.prevSibling = ent2;
-    context.Add<Hierarchy>(ent3, com3);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 4);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent1));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent2));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent3));
-    CheckHierarchy(context, ent0, NullEntity, ent1, NullEntity, NullEntity);
-    CheckHierarchy(context, ent1, ent0, ent2, NullEntity, NullEntity);
-    CheckHierarchy(context, ent2, ent1, NullEntity, NullEntity, ent3);
-    CheckHierarchy(context, ent3, ent1, NullEntity, ent2, NullEntity);
+    PlaceCommitted(context, child, node);
+    PlaceCommitted(context, node, parent);
+    PlaceCommitted(context, next, parent, node);
 
-    context.Remove<Hierarchy>(ent1);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 3);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent2));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent3));
-    CheckHierarchy(context, ent0, NullEntity, ent2, NullEntity, NullEntity);
-    CheckHierarchy(context, ent2, ent0, NullEntity, NullEntity, ent3);
-    CheckHierarchy(context, ent3, ent0, NullEntity, ent2, NullEntity);
+    context.DestoryEntity(node);
 
-    context.Remove<Hierarchy>(ent3);
-    EXPECT_EQ(context.GetView<Hierarchy>().size(), 2);
-    EXPECT_TRUE(context.Has<Hierarchy>(ent0));
-    EXPECT_TRUE(context.Has<Hierarchy>(ent2));
-    CheckHierarchy(context, ent0, NullEntity, ent2, NullEntity, NullEntity);
-    CheckHierarchy(context, ent2, ent0, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, parent, NullEntity, child, NullEntity, NullEntity);
+    CheckHierarchy(context, child, parent, NullEntity, NullEntity, next);
+    CheckHierarchy(context, next, parent, NullEntity, child, NullEntity);
+    EXPECT_FALSE(context.Valid(node));
+    EXPECT_FALSE(context.Has<Hierarchy>(node));
+}
+
+TEST_F(HierarchyManagerTest, DestoryEntityRootPromotesChildren)
+{
+    eastl::array<Entity, 3> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    const Entity root = entities[0];
+    const Entity first = entities[1];
+    const Entity second = entities[2];
+
+    AddRootCommitted(context, root);
+    PlaceCommitted(context, first, root);
+    PlaceCommitted(context, second, root, first);
+
+    context.DestoryEntity(root);
+
+    CheckHierarchy(context, first, NullEntity, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, second, NullEntity, NullEntity, NullEntity, NullEntity);
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(first));
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(second));
+    EXPECT_FALSE(context.Valid(root));
+}
+
+TEST_F(HierarchyManagerTest, PendingRemoveThenFlushThenDestory)
+{
+    eastl::array<Entity, 3> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    const Entity parent = entities[0];
+    const Entity node = entities[1];
+    const Entity child = entities[2];
+
+    PlaceCommitted(context, child, node);
+    PlaceCommitted(context, node, parent);
+
+    RemoveCommitted(context, node);
+    CheckHierarchy(context, parent, NullEntity, child, NullEntity, NullEntity);
+    CheckHierarchy(context, child, parent, NullEntity, NullEntity, NullEntity);
+    EXPECT_FALSE(context.Has<Hierarchy>(node));
+
+    context.DestoryEntity(node);
+    EXPECT_FALSE(context.Valid(node));
+    CheckHierarchy(context, parent, NullEntity, child, NullEntity, NullEntity);
+    CheckHierarchy(context, child, parent, NullEntity, NullEntity, NullEntity);
+}
+
+TEST_F(HierarchyManagerTest, PendingReferencingDestroyedEntityFailsBatch)
+{
+    auto* hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    eastl::array<Entity, 3> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    const Entity parent = entities[0];
+    const Entity child = entities[1];
+
+    AddRootCommitted(context, parent);
+    AddPlace(context, child, parent);
+
+    context.DestoryEntity(parent);
+
+    ASSERT_FALSE(hierarchy->Flush());
+    EXPECT_FALSE(context.Has<Hierarchy>(child));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(child));
 }
 
 TEST_F(HierarchyManagerTest, SetParent)

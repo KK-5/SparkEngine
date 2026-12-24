@@ -10,6 +10,30 @@ namespace Spark
     bool SetParent(ContextStorage<Entity>& storage, Entity entity, Entity parent,
         Entity prevSibling = NullEntity);
 
+    template<typename Range>
+    void SyncRootTags(ContextStorage<Entity>& storage, const Range& entities)
+    {
+        for (Entity entity : entities)
+        {
+            if (!storage.Has<Hierarchy>(entity))
+            {
+                continue;
+            }
+
+            if (storage.Get<Hierarchy>(entity).parent == NullEntity)
+            {
+                if (!storage.Has<HierarchyRootTag>(entity))
+                {
+                    storage.Add<HierarchyRootTag>(entity);
+                }
+            }
+            else if (storage.Has<HierarchyRootTag>(entity))
+            {
+                storage.Remove<HierarchyRootTag>(entity);
+            }
+        }
+    }
+
     namespace HierarchyInternal
     {
         template<typename Component>

@@ -5,16 +5,10 @@
 
 namespace Spark
 {
-    /// @brief The Hierarchy component is used to represent the hierarchical information of an Entity. 
-    /// It records the Entity's parent node, previous sibling node, next sibling node, and first child node. 
-    /// If you want to directly add this component to an Entity, you must ensure that the information within 
-    /// it is correct (for example, sibling nodes must share the same parent node as this node). 
-    /// 
-    /// If you provide incorrect information, this information will be reported to the Scene for ignoring, 
-    /// but the component will not be modified or removed.
+    /// @brief Committed hierarchy links: parent, children and sibling order.
     ///
-    /// It is recommended to use the interfaces provided in IHierarchy, as they automatically manage 
-    /// the Hierarchy component.
+    /// Normal edits write PendingHierarchy and commit with IHierarchy::Flush. Writing Hierarchy directly
+    /// is the import/direct exception and requires the caller to keep the whole tree consistent.
     struct Hierarchy
     {
         Entity parent {NullEntity};
