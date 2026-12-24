@@ -1,7 +1,6 @@
 #include "HierarchyManager.h"
 
 #include <EASTL/stack.h>
-#include <EASTL/sort.h>
 
 #include <Log/ILogSystem.h>
 #include <ECS/Tag.h>
@@ -13,15 +12,229 @@
 
 namespace Spark
 {
+    namespace
+    {
+        struct HierarchyDraft : Hierarchy {};
+        struct HierarchyDraftRemoved {};
+
+        template<typename Component>
+        Component& GetNode(ContextStorage<Entity>& storage, Entity entity)
+        {
+            return storage.Get<Component>(entity);
+        }
+
+        template<>
+        HierarchyDraft& GetNode<HierarchyDraft>(ContextStorage<Entity>& storage, Entity entity)
+        {
+            if (!storage.Has<HierarchyDraft>(entity))
+            {
+                HierarchyDraft draft;
+                static_cast<Hierarchy&>(draft) = storage.Get<Hierarchy>(entity);
+                storage.Add<HierarchyDraft>(entity, draft);
+            }
+            return storage.Get<HierarchyDraft>(entity);
+        }
+
+        bool DraftHas(ContextStorage<Entity>& storage, Entity entity)
+        {
+            if (storage.Has<HierarchyDraft>(entity))
+            {
+                return true;
+            }
+            if (storage.Has<HierarchyDraftRemoved>(entity))
+            {
+                return false;
+            }
+            return storage.Has<Hierarchy>(entity);
+        }
+
+        Hierarchy& DraftGet(ContextStorage<Entity>& storage, Entity entity)
+        {
+            return static_cast<Hierarchy&>(GetNode<HierarchyDraft>(storage, entity));
+        }
+
+        void DraftCreate(ContextStorage<Entity>& storage, Entity entity)
+        {
+            if (storage.Has<HierarchyDraftRemoved>(entity))
+            {
+                storage.Remove<HierarchyDraftRemoved>(entity);
+            }
+            if (!storage.Has<HierarchyDraft>(entity))
+            {
+                storage.Add<HierarchyDraft>(entity, HierarchyDraft{});
+            }
+            static_cast<Hierarchy&>(storage.Get<HierarchyDraft>(entity)) = Hierarchy{};
+        }
+
+        void DraftRemove(ContextStorage<Entity>& storage, Entity entity)
+        {
+            if (storage.Has<HierarchyDraft>(entity))
+            {
+                storage.Remove<HierarchyDraft>(entity);
+            }
+            if (!storage.Has<HierarchyDraftRemoved>(entity))
+            {
+                storage.Add<HierarchyDraftRemoved>(entity);
+            }
+        }
+
+        void ClearDrafts(ContextStorage<Entity>& storage)
+        {
+            storage.Clear<HierarchyDraft>();
+            storage.Clear<HierarchyDraftRemoved>();
+        }
+
+        template<typename Component>
+        void DetachNodeImpl(ContextStorage<Entity>& storage, Entity entity, const Hierarchy& hierarchy,
+            bool promoteChildren)
+        {
+            const Entity parent = hierarchy.parent;
+            const Entity prevSibling = hierarchy.prevSibling;
+            const Entity nextSibling = hierarchy.nextSibling;
+            const Entity firstChild = hierarchy.firstChild;
+
+            if (promoteChildren && firstChild != NullEntity)
+            {
+                Entity lastChild = firstChild;
+                for (Entity child = firstChild; child != NullEntity;)
+                {
+                    auto& childHier = GetNode<Component>(storage, child);
+                    const Entity childNext = childHier.nextSibling;
+                    childHier.parent = parent;
+                    lastChild = child;
+                    child = childNext;
+                }
+
+                if (parent != NullEntity)
+                {
+                    if (prevSibling != NullEntity)
+                    {
+                        GetNode<Component>(storage, prevSibling).nextSibling = firstChild;
+                    }
+                    else
+                    {
+                        GetNode<Component>(storage, parent).firstChild = firstChild;
+                    }
+
+                    GetNode<Component>(storage, firstChild).prevSibling = prevSibling;
+                    GetNode<Component>(storage, lastChild).nextSibling = nextSibling;
+
+                    if (nextSibling != NullEntity)
+                    {
+                        GetNode<Component>(storage, nextSibling).prevSibling = lastChild;
+                    }
+                }
+                else
+                {
+                    for (Entity child = firstChild; child != NullEntity;)
+                    {
+                        auto& childHier = GetNode<Component>(storage, child);
+                        const Entity childNext = childHier.nextSibling;
+                        childHier.prevSibling = NullEntity;
+                        childHier.nextSibling = NullEntity;
+                        child = childNext;
+                    }
+                }
+            }
+            else if (parent != NullEntity)
+            {
+                if (prevSibling != NullEntity)
+                {
+                    GetNode<Component>(storage, prevSibling).nextSibling = nextSibling;
+                }
+                else
+                {
+                    GetNode<Component>(storage, parent).firstChild = nextSibling;
+                }
+
+                if (nextSibling != NullEntity)
+                {
+                    GetNode<Component>(storage, nextSibling).prevSibling = prevSibling;
+                }
+            }
+
+            auto& entityHier = GetNode<Component>(storage, entity);
+            entityHier.parent = NullEntity;
+            entityHier.prevSibling = NullEntity;
+            entityHier.nextSibling = NullEntity;
+            if (promoteChildren)
+            {
+                entityHier.firstChild = NullEntity;
+            }
+        }
+
+        template<typename Component>
+        void AttachNodeImpl(ContextStorage<Entity>& storage, Entity entity, Entity parent,
+            Entity prevSibling, Entity nextSiblingHint)
+        {
+            if (parent == NullEntity)
+            {
+                auto& entityHier = GetNode<Component>(storage, entity);
+                entityHier.parent = NullEntity;
+                entityHier.prevSibling = NullEntity;
+                entityHier.nextSibling = NullEntity;
+                return;
+            }
+
+            Entity nextSibling;
+            if (prevSibling == NullEntity && nextSiblingHint != NullEntity)
+            {
+                prevSibling = GetNode<Component>(storage, nextSiblingHint).prevSibling;
+                nextSibling = nextSiblingHint;
+            }
+            else if (prevSibling != NullEntity)
+            {
+                nextSibling = GetNode<Component>(storage, prevSibling).nextSibling;
+            }
+            else
+            {
+                nextSibling = GetNode<Component>(storage, parent).firstChild;
+            }
+
+            auto& entityHier = GetNode<Component>(storage, entity);
+            entityHier.parent = parent;
+            entityHier.prevSibling = prevSibling;
+            entityHier.nextSibling = nextSibling;
+
+            if (prevSibling != NullEntity)
+            {
+                GetNode<Component>(storage, prevSibling).nextSibling = entity;
+            }
+            else
+            {
+                GetNode<Component>(storage, parent).firstChild = entity;
+            }
+
+            if (nextSibling != NullEntity)
+            {
+                GetNode<Component>(storage, nextSibling).prevSibling = entity;
+            }
+        }
+    }
+
     void HierarchyManager::InitInternal()
     {
         auto& context = *WorldExecuteContext::Current();
         context.RegisterEventOnEntityRemove<Hierarchy>();
         ComponentEventBus::Handler::BusConnect(GetTypeId<Hierarchy>());
+
+        ContextStorage<Entity>& storage = context;
+        uint64_t nextSequence = 1;
+        for (Entity entity : storage.GetView<PendingHierarchy>())
+        {
+            const uint64_t sequence = storage.Get<PendingHierarchy>(entity).sequence;
+            if (sequence >= nextSequence)
+            {
+                nextSequence = sequence + 1;
+            }
+        }
+        m_pendingHierarchyHandler.SetNextSequence(nextSequence);
+        m_pendingHierarchyHandler.BusConnect(GetTypeId<PendingHierarchy>());
     }
 
     void HierarchyManager::ShutdownInternal()
     {
+        m_pendingHierarchyHandler.BusDisconnect(GetTypeId<PendingHierarchy>());
         ComponentEventBus::Handler::BusDisconnect(GetTypeId<Hierarchy>());
     }
 
@@ -360,6 +573,153 @@ namespace Spark
         }
     }
 
+    bool HierarchyManager::Flush()
+    {
+        WorldContext* world = WorldExecuteContext::Current();
+        if (world == nullptr)
+        {
+            return false;
+        }
+
+        ContextStorage<Entity>& storage = *world;
+
+        if (storage.GetView<PendingHierarchy>().size() == 0)
+        {
+            return true;
+        }
+
+        storage.Sort<PendingHierarchy>([](const PendingHierarchy& lhs, const PendingHierarchy& rhs)
+        {
+            return lhs.sequence < rhs.sequence;
+        });
+
+        auto failBatch = [&]()
+        {
+            storage.Clear<PendingHierarchy>();
+            ClearDrafts(storage);
+            return false;
+        };
+
+        ClearDrafts(storage);
+
+        for (Entity entity : storage.GetView<PendingHierarchy>())
+        {
+            const PendingHierarchy pending = storage.Get<PendingHierarchy>(entity);
+
+            if (pending.sequence == 0)
+            {
+                LOG_ERROR("[HierarchyManager] Flush: pending hierarchy has no sequence.");
+                return failBatch();
+            }
+
+            if (pending.operation == PendingHierarchy::Operation::Place)
+            {
+                const Entity parent = pending.parent;
+                const Entity prevSibling = pending.prevSibling;
+
+                if (parent == NullEntity && prevSibling != NullEntity)
+                {
+                    LOG_ERROR("[HierarchyManager] Flush: a root cannot have a sibling anchor.");
+                    return failBatch();
+                }
+
+                if (parent != NullEntity)
+                {
+                    if (!DraftHas(storage, parent) || parent == entity)
+                    {
+                        LOG_ERROR("[HierarchyManager] Flush: invalid parent for pending hierarchy.");
+                        return failBatch();
+                    }
+
+                    if (prevSibling != NullEntity)
+                    {
+                        if (prevSibling == entity || !DraftHas(storage, prevSibling)
+                            || DraftGet(storage, prevSibling).parent != parent)
+                        {
+                            LOG_ERROR("[HierarchyManager] Flush: invalid prevSibling for pending hierarchy.");
+                            return failBatch();
+                        }
+                    }
+
+                    Entity ancestor = parent;
+                    while (ancestor != NullEntity)
+                    {
+                        if (ancestor == entity)
+                        {
+                            LOG_ERROR("[HierarchyManager] Flush: pending hierarchy would create a cycle.");
+                            return failBatch();
+                        }
+                        if (!DraftHas(storage, ancestor))
+                        {
+                            LOG_ERROR("[HierarchyManager] Flush: ancestor is missing from hierarchy.");
+                            return failBatch();
+                        }
+                        ancestor = DraftGet(storage, ancestor).parent;
+                    }
+                }
+
+                if (DraftHas(storage, entity))
+                {
+                    const Hierarchy previous = DraftGet(storage, entity);
+                    DetachNodeImpl<HierarchyDraft>(storage, entity, previous, false);
+                }
+                else
+                {
+                    DraftCreate(storage, entity);
+                }
+
+                AttachNodeImpl<HierarchyDraft>(storage, entity, parent, prevSibling, NullEntity);
+            }
+            else if (DraftHas(storage, entity))
+            {
+                const Hierarchy previous = DraftGet(storage, entity);
+                DetachNodeImpl<HierarchyDraft>(storage, entity, previous, true);
+                DraftRemove(storage, entity);
+            }
+        }
+
+        for (Entity entity : storage.GetView<HierarchyDraft>())
+        {
+            const Hierarchy& hierarchy = storage.Get<HierarchyDraft>(entity);
+            if (storage.Has<Hierarchy>(entity))
+            {
+                storage.Get<Hierarchy>(entity) = hierarchy;
+            }
+            else
+            {
+                storage.Add<Hierarchy>(entity, hierarchy);
+            }
+
+            if (hierarchy.parent == NullEntity)
+            {
+                if (!storage.Has<HierarchyRootTag>(entity))
+                {
+                    storage.Add<HierarchyRootTag>(entity);
+                }
+            }
+            else if (storage.Has<HierarchyRootTag>(entity))
+            {
+                storage.Remove<HierarchyRootTag>(entity);
+            }
+        }
+
+        for (Entity entity : storage.GetView<HierarchyDraftRemoved>())
+        {
+            if (storage.Has<Hierarchy>(entity))
+            {
+                storage.Remove<Hierarchy>(entity);
+            }
+            if (storage.Has<HierarchyRootTag>(entity))
+            {
+                storage.Remove<HierarchyRootTag>(entity);
+            }
+        }
+
+        storage.Clear<PendingHierarchy>();
+        ClearDrafts(storage);
+        return true;
+    }
+
     bool HierarchyManager::Valid(const ContextStorage<Entity>& context, const Hierarchy& hierarchy) const
     {
         if (hierarchy.parent != NullEntity && !context.Has<Hierarchy>(hierarchy.parent))
@@ -468,126 +828,13 @@ namespace Spark
     void HierarchyManager::DetachNode(ContextStorage<Entity>& context, Entity entity, const Hierarchy& hierarchy,
         DetachPolicy policy)
     {
-        const Entity parent = hierarchy.parent;
-        const Entity prevSibling = hierarchy.prevSibling;
-        const Entity nextSibling = hierarchy.nextSibling;
-        const Entity firstChild = hierarchy.firstChild;
-        const bool promoteChildren = policy == DetachPolicy::PromoteChildren;
-
-        if (promoteChildren && firstChild != NullEntity)
-        {
-            Entity lastChild = firstChild;
-            for (Entity child = firstChild; child != NullEntity;)
-            {
-                auto& childHier = context.Get<Hierarchy>(child);
-                const Entity childNext = childHier.nextSibling;
-                childHier.parent = parent;
-                lastChild = child;
-                child = childNext;
-            }
-
-            if (parent != NullEntity)
-            {
-                if (prevSibling != NullEntity)
-                {
-                    context.Get<Hierarchy>(prevSibling).nextSibling = firstChild;
-                }
-                else
-                {
-                    context.Get<Hierarchy>(parent).firstChild = firstChild;
-                }
-
-                context.Get<Hierarchy>(firstChild).prevSibling = prevSibling;
-                context.Get<Hierarchy>(lastChild).nextSibling = nextSibling;
-
-                if (nextSibling != NullEntity)
-                {
-                    context.Get<Hierarchy>(nextSibling).prevSibling = lastChild;
-                }
-            }
-            else
-            {
-                for (Entity child = firstChild; child != NullEntity;)
-                {
-                    auto& childHier = context.Get<Hierarchy>(child);
-                    const Entity childNext = childHier.nextSibling;
-                    childHier.prevSibling = NullEntity;
-                    childHier.nextSibling = NullEntity;
-                    child = childNext;
-                }
-            }
-        }
-        else if (parent != NullEntity)
-        {
-            if (prevSibling != NullEntity)
-            {
-                context.Get<Hierarchy>(prevSibling).nextSibling = nextSibling;
-            }
-            else
-            {
-                context.Get<Hierarchy>(parent).firstChild = nextSibling;
-            }
-
-            if (nextSibling != NullEntity)
-            {
-                context.Get<Hierarchy>(nextSibling).prevSibling = prevSibling;
-            }
-        }
-
-        auto& entityHier = context.Get<Hierarchy>(entity);
-        entityHier.parent = NullEntity;
-        entityHier.prevSibling = NullEntity;
-        entityHier.nextSibling = NullEntity;
-        if (promoteChildren)
-        {
-            entityHier.firstChild = NullEntity;
-        }
+        DetachNodeImpl<Hierarchy>(context, entity, hierarchy, policy == DetachPolicy::PromoteChildren);
     }
 
     void HierarchyManager::AttachNode(ContextStorage<Entity>& context, Entity entity, Entity parent,
         Entity prevSibling, Entity nextSiblingHint)
     {
-        auto& entityHier = context.Get<Hierarchy>(entity);
-        if (parent == NullEntity)
-        {
-            entityHier.parent = NullEntity;
-            entityHier.prevSibling = NullEntity;
-            entityHier.nextSibling = NullEntity;
-            return;
-        }
-
-        Entity nextSibling;
-        if (prevSibling == NullEntity && nextSiblingHint != NullEntity)
-        {
-            prevSibling = context.Get<Hierarchy>(nextSiblingHint).prevSibling;
-            nextSibling = nextSiblingHint;
-        }
-        else if (prevSibling != NullEntity)
-        {
-            nextSibling = context.Get<Hierarchy>(prevSibling).nextSibling;
-        }
-        else
-        {
-            nextSibling = context.Get<Hierarchy>(parent).firstChild;
-        }
-
-        entityHier.parent = parent;
-        entityHier.prevSibling = prevSibling;
-        entityHier.nextSibling = nextSibling;
-
-        if (prevSibling != NullEntity)
-        {
-            context.Get<Hierarchy>(prevSibling).nextSibling = entity;
-        }
-        else
-        {
-            context.Get<Hierarchy>(parent).firstChild = entity;
-        }
-
-        if (nextSibling != NullEntity)
-        {
-            context.Get<Hierarchy>(nextSibling).prevSibling = entity;
-        }
+        AttachNodeImpl<Hierarchy>(context, entity, parent, prevSibling, nextSiblingHint);
     }
 
     void HierarchyManager::RemoveEntityInternal(ContextStorage<Entity>& context, Entity entity, Hierarchy hierarchy)
@@ -728,6 +975,35 @@ namespace Spark
         if (context.Has<HierarchyRootTag>(entity))
         {
             context.Remove<HierarchyRootTag>(entity);
+        }
+    }
+
+    void HierarchyManager::PendingHierarchyHandler::OnComponentConstruct(Entity entity)
+    {
+        AssignSequence(entity);
+    }
+
+    void HierarchyManager::PendingHierarchyHandler::OnComponentUpdated(Entity entity)
+    {
+        AssignSequence(entity);
+    }
+
+    void HierarchyManager::PendingHierarchyHandler::SetNextSequence(uint64_t nextSequence)
+    {
+        m_nextSequence = nextSequence;
+    }
+
+    void HierarchyManager::PendingHierarchyHandler::AssignSequence(Entity entity)
+    {
+        WorldContext* world = WorldExecuteContext::Current();
+        if (world == nullptr)
+        {
+            return;
+        }
+
+        if (auto* pending = world->TryGet<PendingHierarchy>(entity))
+        {
+            pending->sequence = m_nextSequence++;
         }
     }
 }

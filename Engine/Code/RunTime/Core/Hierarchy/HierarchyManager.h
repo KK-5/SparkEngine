@@ -56,6 +56,7 @@ namespace Spark
         void SetParent(ContextStorage<Entity>& storage, Entity entity, Entity parent,
             Entity prevSibling = NullEntity) override;
         void PatchEntityHierarchy(Entity entity, eastl::function<void(Entity)> func) override;
+        bool Flush() override;
         ///////////////////////////////////////////
 
         ///////////////////////////////////////////
@@ -68,6 +69,19 @@ namespace Spark
         ///////////////////////////////////////////
     
     private:
+        class PendingHierarchyHandler final : public ComponentEventBus::Handler
+        {
+        public:
+            void OnComponentConstruct(Entity entity) override;
+            void OnComponentUpdated(Entity entity) override;
+            void SetNextSequence(uint64_t nextSequence);
+
+        private:
+            void AssignSequence(Entity entity);
+
+            uint64_t m_nextSequence = 1;
+        };
+
         enum class DetachPolicy
         {
             KeepChildren,
@@ -94,5 +108,7 @@ namespace Spark
 
         void ForEachChild(const ContextStorage<Entity>& context, const Hierarchy& hierarchy,
             eastl::function<void(Entity)> func);
+
+        PendingHierarchyHandler m_pendingHierarchyHandler;
     };
 }

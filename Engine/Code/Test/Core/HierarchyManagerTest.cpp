@@ -51,6 +51,24 @@ void CheckHierarchy(WorldContext& context, Entity entity, Entity p, Entity f, En
     EXPECT_EQ(hier.nextSibling, next);
 }
 
+namespace
+{
+    PendingHierarchy PlacePending(Entity parent, Entity prevSibling = NullEntity)
+    {
+        PendingHierarchy pending;
+        pending.parent = parent;
+        pending.prevSibling = prevSibling;
+        return pending;
+    }
+
+    PendingHierarchy RemovePending()
+    {
+        PendingHierarchy pending;
+        pending.operation = PendingHierarchy::Operation::Remove;
+        return pending;
+    }
+}
+
 
 TEST_F(HierarchyManagerTest, AddAndRemove)
 {
@@ -509,6 +527,246 @@ TEST_F(HierarchyManagerTest, Patch)
     EXPECT_EQ(context.Get<Name>(ent1).name, eastl::to_string(uint32_t(ent1)));
     EXPECT_EQ(context.Get<Name>(ent2).name, eastl::to_string(uint32_t(ent2)));
     EXPECT_EQ(context.Get<Name>(ent3).name, eastl::to_string(uint32_t(ent3)));
+}
+
+TEST_F(HierarchyManagerTest, PendingSequenceFollowsWriteOrder)
+{
+    eastl::array<Entity, 3> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    const PendingHierarchy pending = PlacePending(NullEntity);
+
+    context.Add<PendingHierarchy>(entities[0], pending);
+    context.Add<PendingHierarchy>(entities[1], pending);
+    context.Add<PendingHierarchy>(entities[2], pending);
+
+    const uint64_t first = context.Get<PendingHierarchy>(entities[0]).sequence;
+    const uint64_t second = context.Get<PendingHierarchy>(entities[1]).sequence;
+    const uint64_t third = context.Get<PendingHierarchy>(entities[2]).sequence;
+    EXPECT_LT(first, second);
+    EXPECT_LT(second, third);
+
+    context.AddOrReplace<PendingHierarchy>(entities[0], pending);
+    EXPECT_GT(context.Get<PendingHierarchy>(entities[0]).sequence, third);
+
+    eastl::array<Entity, 2> batch;
+    context.CreateEntity(batch.begin(), batch.end());
+    context.Add<PendingHierarchy>(batch.begin(), batch.end(), pending);
+    EXPECT_LT(context.Get<PendingHierarchy>(batch[0]).sequence,
+              context.Get<PendingHierarchy>(batch[1]).sequence);
+}
+
+TEST_F(HierarchyManagerTest, FlushPlacesPendingEntitiesInSequenceOrder)
+{
+    eastl::array<Entity, 3> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity root = entities[0];
+    const Entity first = entities[1];
+    const Entity second = entities[2];
+
+    context.Add<PendingHierarchy>(root, PlacePending(NullEntity));
+    context.Add<PendingHierarchy>(first, PlacePending(root));
+    context.Add<PendingHierarchy>(second, PlacePending(root));
+
+    EXPECT_FALSE(hierarchy->Contain(root));
+    EXPECT_EQ(hierarchy->GetEntityCount(), 0u);
+
+    ASSERT_TRUE(hierarchy->Flush());
+
+    EXPECT_EQ(hierarchy->GetEntityCount(), 3u);
+    CheckHierarchy(context, root, NullEntity, second, NullEntity, NullEntity);
+    CheckHierarchy(context, first, root, NullEntity, second, NullEntity);
+    CheckHierarchy(context, second, root, NullEntity, NullEntity, first);
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(root));
+    EXPECT_FALSE(context.Has<HierarchyRootTag>(first));
+    EXPECT_FALSE(context.Has<HierarchyRootTag>(second));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(root));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(first));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(second));
+}
+
+TEST_F(HierarchyManagerTest, FlushMovesNodeWithChildren)
+{
+    eastl::array<Entity, 4> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity oldParent = entities[0];
+    const Entity node = entities[1];
+    const Entity child = entities[2];
+    const Entity newParent = entities[3];
+
+    hierarchy->SetParent(child, node);
+    hierarchy->SetParent(node, oldParent);
+    hierarchy->AddEntity(newParent);
+
+    context.Add<PendingHierarchy>(node, PlacePending(newParent));
+    ASSERT_TRUE(hierarchy->Flush());
+
+    CheckHierarchy(context, oldParent, NullEntity, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, node, newParent, child, NullEntity, NullEntity);
+    CheckHierarchy(context, child, node, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, newParent, NullEntity, node, NullEntity, NullEntity);
+}
+
+TEST_F(HierarchyManagerTest, FlushRemovesNodeAndPromotesChildren)
+{
+    eastl::array<Entity, 4> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity parent = entities[0];
+    const Entity node = entities[1];
+    const Entity child = entities[2];
+    const Entity next = entities[3];
+
+    hierarchy->SetParent(child, node);
+    hierarchy->SetParent(node, parent);
+    hierarchy->SetParent(next, parent, node);
+
+    context.Add<PendingHierarchy>(node, RemovePending());
+    ASSERT_TRUE(hierarchy->Flush());
+
+    CheckHierarchy(context, parent, NullEntity, child, NullEntity, NullEntity);
+    CheckHierarchy(context, child, parent, NullEntity, NullEntity, next);
+    CheckHierarchy(context, next, parent, NullEntity, child, NullEntity);
+    EXPECT_FALSE(context.Has<Hierarchy>(node));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(node));
+}
+
+TEST_F(HierarchyManagerTest, FlushRemovesRootAndPromotesChildren)
+{
+    eastl::array<Entity, 3> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity root = entities[0];
+    const Entity first = entities[1];
+    const Entity second = entities[2];
+
+    hierarchy->SetParent(first, root);
+    hierarchy->SetParent(second, root, first);
+
+    context.Add<PendingHierarchy>(root, RemovePending());
+    ASSERT_TRUE(hierarchy->Flush());
+
+    CheckHierarchy(context, first, NullEntity, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, second, NullEntity, NullEntity, NullEntity, NullEntity);
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(first));
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(second));
+    EXPECT_FALSE(context.Has<Hierarchy>(root));
+    EXPECT_FALSE(context.Has<HierarchyRootTag>(root));
+}
+
+TEST_F(HierarchyManagerTest, FlushFailureDiscardsWholeBatch)
+{
+    eastl::array<Entity, 4> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity node = entities[0];
+    const Entity target = entities[1];
+    const Entity outsider = entities[2];
+    const Entity child = entities[3];
+
+    hierarchy->AddEntity(node);
+    hierarchy->AddEntity(target);
+
+    context.Add<PendingHierarchy>(node, PlacePending(target));
+    context.Add<PendingHierarchy>(child, PlacePending(outsider));
+
+    ASSERT_FALSE(hierarchy->Flush());
+
+    CheckHierarchy(context, node, NullEntity, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, target, NullEntity, NullEntity, NullEntity, NullEntity);
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(node));
+    EXPECT_TRUE(context.Has<HierarchyRootTag>(target));
+    EXPECT_FALSE(context.Has<Hierarchy>(child));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(node));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(child));
+}
+
+TEST_F(HierarchyManagerTest, FlushRejectsUnsequencedPending)
+{
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity entity = context.CreateEntity();
+    context.Add<PendingHierarchy>(entity, PlacePending(NullEntity));
+    context.Get<PendingHierarchy>(entity).sequence = 0;
+
+    ASSERT_FALSE(hierarchy->Flush());
+    EXPECT_FALSE(context.Has<PendingHierarchy>(entity));
+    EXPECT_FALSE(context.Has<Hierarchy>(entity));
+}
+
+TEST_F(HierarchyManagerTest, FlushRejectsForeignPrevSibling)
+{
+    eastl::array<Entity, 4> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity parentA = entities[0];
+    const Entity parentB = entities[1];
+    const Entity childOfB = entities[2];
+    const Entity newcomer = entities[3];
+
+    hierarchy->AddEntity(parentA);
+    hierarchy->SetParent(childOfB, parentB);
+
+    context.Add<PendingHierarchy>(newcomer, PlacePending(parentA, childOfB));
+
+    ASSERT_FALSE(hierarchy->Flush());
+
+    CheckHierarchy(context, parentA, NullEntity, NullEntity, NullEntity, NullEntity);
+    CheckHierarchy(context, parentB, NullEntity, childOfB, NullEntity, NullEntity);
+    CheckHierarchy(context, childOfB, parentB, NullEntity, NullEntity, NullEntity);
+    EXPECT_FALSE(context.Has<Hierarchy>(newcomer));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(newcomer));
+}
+
+TEST_F(HierarchyManagerTest, FlushRejectsCycle)
+{
+    eastl::array<Entity, 3> entities;
+    context.CreateEntity(entities.begin(), entities.end());
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity parent = entities[0];
+    const Entity node = entities[1];
+    const Entity child = entities[2];
+
+    hierarchy->SetParent(node, parent);
+    hierarchy->SetParent(child, node);
+
+    context.Add<PendingHierarchy>(parent, PlacePending(child));
+
+    ASSERT_FALSE(hierarchy->Flush());
+
+    CheckHierarchy(context, parent, NullEntity, node, NullEntity, NullEntity);
+    CheckHierarchy(context, node, parent, child, NullEntity, NullEntity);
+    CheckHierarchy(context, child, node, NullEntity, NullEntity, NullEntity);
+    EXPECT_FALSE(context.Has<PendingHierarchy>(parent));
+}
+
+TEST_F(HierarchyManagerTest, FlushRemoveWithoutHierarchyIsNoOp)
+{
+    auto hierarchy = Service<IHierarchy>::Get();
+    ASSERT_TRUE(hierarchy);
+
+    const Entity entity = context.CreateEntity();
+    context.Add<PendingHierarchy>(entity, RemovePending());
+
+    ASSERT_TRUE(hierarchy->Flush());
+    EXPECT_FALSE(context.Has<Hierarchy>(entity));
+    EXPECT_FALSE(context.Has<PendingHierarchy>(entity));
 }
 
 

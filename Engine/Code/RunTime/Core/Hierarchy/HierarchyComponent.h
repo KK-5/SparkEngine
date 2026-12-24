@@ -29,6 +29,24 @@ namespace Spark
         static constexpr auto entityRefs = EntityRefs<&Hierarchy::parent, &Hierarchy::firstChild, &Hierarchy::prevSibling, &Hierarchy::nextSibling>;
     )
 
+    struct PendingHierarchy
+    {
+        enum class Operation : uint8_t
+        {
+            Place,
+            Remove
+        };
+
+        Operation operation{Operation::Place};
+        Entity parent{NullEntity};
+        Entity prevSibling{NullEntity};
+        uint64_t sequence{0};
+    };
+
+    SPARK_COMPONENT_TRAITS(PendingHierarchy,
+        static constexpr ComponentEventMask componentEvents = ComponentEventMask::Create | ComponentEventMask::Updated;
+    )
+
     /// @brief Mark an entity is hierarchy tag.
     struct HierarchyRootTag {};
 }

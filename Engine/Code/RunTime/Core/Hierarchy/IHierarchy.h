@@ -64,5 +64,9 @@ namespace Spark
             Entity prevSibling = NullEntity) = 0;
 
         virtual void PatchEntityHierarchy(Entity entity, eastl::function<void(Entity)> func) = 0;
+
+        /// @brief Apply all pending hierarchy edits in the current world atomically.
+        /// @return false when validation fails; the committed tree is left untouched and all pending edits are dropped.
+        virtual bool Flush() = 0;
     };
 }
