@@ -4,9 +4,7 @@
 #include <ECS/WorldContext.h>
 #include <ECS/ExecuteContext.h>
 #include <ECS/Common.h>
-#include <ECS/Tag.h>
 #include <Service/Service.h>
-#include <Log/ILogSystem.h>
 
 #include <Hierarchy/HierarchyComponent.h>
 #include <Hierarchy/IHierarchy.h>
@@ -209,7 +207,7 @@ TEST_F(HierarchyManagerTest, PendingReferencingDestroyedEntityFailsBatch)
     auto* hierarchy = Service<IHierarchy>::Get();
     ASSERT_TRUE(hierarchy);
 
-    eastl::array<Entity, 3> entities;
+    eastl::array<Entity, 2> entities;
     context.CreateEntity(entities.begin(), entities.end());
     const Entity parent = entities[0];
     const Entity child = entities[1];

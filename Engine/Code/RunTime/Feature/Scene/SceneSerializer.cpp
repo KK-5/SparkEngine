@@ -9,6 +9,7 @@
 #include <EASTL/sort.h>
 #include <EASTL/string.h>
 #include <EASTL/unordered_map.h>
+#include <EASTL/unordered_set.h>
 #include <EASTL/vector.h>
 
 #include <CoreComponents/Tags.h>
@@ -281,6 +282,139 @@ namespace Spark::Scene
                 }
             }
         }
+
+        //! A scene file can name arbitrary links; reject a snapshot that is not a set of reachable,
+        //! bidirectionally consistent trees before any of it reaches the live world.
+        bool ValidateHierarchy(ContextStorage<Entity>& context)
+        {
+            const auto view = context.GetView<Hierarchy>();
+
+            for (Entity entity : view)
+            {
+                const Hierarchy& hierarchy = context.Get<Hierarchy>(entity);
+
+                if (hierarchy.parent == NullEntity)
+                {
+                    if (hierarchy.prevSibling != NullEntity || hierarchy.nextSibling != NullEntity)
+                    {
+                        LOG_ERROR("[SceneSerializer] Hierarchy root {} has siblings.", Raw(entity));
+                        return false;
+                    }
+                }
+                else
+                {
+                    if (!context.Has<Hierarchy>(hierarchy.parent))
+                    {
+                        LOG_ERROR("[SceneSerializer] Hierarchy on {} names a missing parent.", Raw(entity));
+                        return false;
+                    }
+
+                    if (hierarchy.prevSibling == NullEntity)
+                    {
+                        if (context.Get<Hierarchy>(hierarchy.parent).firstChild != entity)
+                        {
+                            LOG_ERROR("[SceneSerializer] Hierarchy on {} is not its parent's first child.", Raw(entity));
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        if (!context.Has<Hierarchy>(hierarchy.prevSibling))
+                        {
+                            LOG_ERROR("[SceneSerializer] Hierarchy on {} names a missing previous sibling.", Raw(entity));
+                            return false;
+                        }
+                        const Hierarchy& previous = context.Get<Hierarchy>(hierarchy.prevSibling);
+                        if (previous.parent != hierarchy.parent || previous.nextSibling != entity)
+                        {
+                            LOG_ERROR("[SceneSerializer] Hierarchy previous sibling of {} is inconsistent.", Raw(entity));
+                            return false;
+                        }
+                    }
+
+                    if (hierarchy.nextSibling != NullEntity)
+                    {
+                        if (!context.Has<Hierarchy>(hierarchy.nextSibling))
+                        {
+                            LOG_ERROR("[SceneSerializer] Hierarchy on {} names a missing next sibling.", Raw(entity));
+                            return false;
+                        }
+                        const Hierarchy& next = context.Get<Hierarchy>(hierarchy.nextSibling);
+                        if (next.parent != hierarchy.parent || next.prevSibling != entity)
+                        {
+                            LOG_ERROR("[SceneSerializer] Hierarchy next sibling of {} is inconsistent.", Raw(entity));
+                            return false;
+                        }
+                    }
+                }
+
+                if (hierarchy.firstChild != NullEntity)
+                {
+                    if (!context.Has<Hierarchy>(hierarchy.firstChild))
+                    {
+                        LOG_ERROR("[SceneSerializer] Hierarchy on {} names a missing first child.", Raw(entity));
+                        return false;
+                    }
+                    const Hierarchy& child = context.Get<Hierarchy>(hierarchy.firstChild);
+                    if (child.parent != entity || child.prevSibling != NullEntity)
+                    {
+                        LOG_ERROR("[SceneSerializer] Hierarchy first child of {} is inconsistent.", Raw(entity));
+                        return false;
+                    }
+                }
+            }
+
+            eastl::unordered_set<Entity> visited;
+            visited.reserve(view.size());
+            eastl::vector<Entity> pending;
+            pending.reserve(view.size());
+
+            for (Entity entity : view)
+            {
+                if (context.Get<Hierarchy>(entity).parent != NullEntity)
+                {
+                    continue;
+                }
+
+                if (!visited.insert(entity).second)
+                {
+                    LOG_ERROR("[SceneSerializer] Hierarchy contains a duplicate root {}.", Raw(entity));
+                    return false;
+                }
+                pending.push_back(entity);
+            }
+
+            while (!pending.empty())
+            {
+                const Entity entity = pending.back();
+                pending.pop_back();
+
+                Entity child = context.Get<Hierarchy>(entity).firstChild;
+                while (child != NullEntity)
+                {
+                    if (!context.Has<Hierarchy>(child))
+                    {
+                        LOG_ERROR("[SceneSerializer] Hierarchy child {} is missing.", Raw(child));
+                        return false;
+                    }
+                    if (!visited.insert(child).second)
+                    {
+                        LOG_ERROR("[SceneSerializer] Hierarchy contains a cycle or shared child at {}.", Raw(child));
+                        return false;
+                    }
+                    pending.push_back(child);
+                    child = context.Get<Hierarchy>(child).nextSibling;
+                }
+            }
+
+            if (visited.size() != view.size())
+            {
+                LOG_ERROR("[SceneSerializer] Hierarchy cannot reach every node from a root.");
+                return false;
+            }
+
+            return true;
+        }
     }
 
     bool WriteScene(const ContextStorage<Entity>& world,
@@ -349,7 +483,17 @@ namespace Spark::Scene
             }
 
             const auto section = contexts->find("world");
-            return section == contexts->end() || StageContext(*section, world);
+            if (section != contexts->end() && !StageContext(*section, world))
+            {
+                return false;
+            }
+
+            if (!ValidateHierarchy(world))
+            {
+                LOG_ERROR("[SceneSerializer] A scene contains an invalid hierarchy.");
+                return false;
+            }
+            return true;
         }
 
         void MergeScene(StagingContext<Entity>&& worldStaging,

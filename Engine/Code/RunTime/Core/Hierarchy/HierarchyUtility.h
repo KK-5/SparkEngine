@@ -10,6 +10,7 @@ namespace Spark
     bool SetParent(ContextStorage<Entity>& storage, Entity entity, Entity parent,
         Entity prevSibling = NullEntity);
 
+    /// @brief Synchronize root tags after a batch was merged or otherwise written directly.
     template<typename Range>
     void SyncRootTags(ContextStorage<Entity>& storage, const Range& entities)
     {

@@ -19,7 +19,6 @@ namespace Spark
 
     SPARK_COMPONENT_TRAITS(Hierarchy,
         static constexpr ComponentFlags flags = ComponentFlags::Persistent;
-        static constexpr ComponentEventMask componentEvents = ComponentEventMask::All;
         static constexpr auto entityRefs = EntityRefs<&Hierarchy::parent, &Hierarchy::firstChild, &Hierarchy::prevSibling, &Hierarchy::nextSibling>;
     )
 
@@ -56,6 +55,6 @@ namespace Spark
         static constexpr ComponentEventMask componentEvents = ComponentEventMask::Create | ComponentEventMask::Updated;
     )
 
-    /// @brief Mark an entity is hierarchy tag.
+    /// @brief Marks an entity as a root of the committed hierarchy.
     struct HierarchyRootTag {};
 }

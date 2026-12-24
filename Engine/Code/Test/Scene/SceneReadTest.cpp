@@ -173,6 +173,39 @@ TEST_F(SceneReadTest, ABadFileChangesNothing)
     EXPECT_FALSE(world.Valid(static_cast<Entity>(7)));
 }
 
+TEST_F(SceneReadTest, AMalformedHierarchyIsRejected)
+{
+    JsonValue file = JsonValue::object();
+    file["contexts"]["world"]["entities"] = JsonValue::array({1u, 2u});
+    file["contexts"]["world"]["components"]["Hierarchy"]["1"] = {
+        {"Parent", nullptr}, {"First Child", nullptr},
+        {"Prev Sibling", nullptr}, {"Next Sibling", nullptr}};
+    // The child names a parent, but the parent does not name the child.
+    file["contexts"]["world"]["components"]["Hierarchy"]["2"] = {
+        {"Parent", 1u}, {"First Child", nullptr},
+        {"Prev Sibling", nullptr}, {"Next Sibling", nullptr}};
+
+    EXPECT_FALSE(Scene::ReadScene(file, world, materials));
+    EXPECT_FALSE(world.Valid(static_cast<Entity>(1)));
+    EXPECT_FALSE(world.Valid(static_cast<Entity>(2)));
+}
+
+TEST_F(SceneReadTest, AHierarchyCycleIsRejected)
+{
+    JsonValue file = JsonValue::object();
+    file["contexts"]["world"]["entities"] = JsonValue::array({1u, 2u});
+    file["contexts"]["world"]["components"]["Hierarchy"]["1"] = {
+        {"Parent", 2u}, {"First Child", 2u},
+        {"Prev Sibling", nullptr}, {"Next Sibling", nullptr}};
+    file["contexts"]["world"]["components"]["Hierarchy"]["2"] = {
+        {"Parent", 1u}, {"First Child", 1u},
+        {"Prev Sibling", nullptr}, {"Next Sibling", nullptr}};
+
+    EXPECT_FALSE(Scene::ReadScene(file, world, materials));
+    EXPECT_FALSE(world.Valid(static_cast<Entity>(1)));
+    EXPECT_FALSE(world.Valid(static_cast<Entity>(2)));
+}
+
 TEST_F(SceneReadTest, ClearingTakesTheSceneAndLeavesTheRest)
 {
     auto* tree = Service<IHierarchy>::Get();
