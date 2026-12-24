@@ -41,6 +41,21 @@ namespace Spark
         Entity parent{NullEntity};
         Entity prevSibling{NullEntity};
         uint64_t sequence{0};
+
+        static PendingHierarchy Place(Entity parent, Entity prevSibling = NullEntity)
+        {
+            PendingHierarchy pending;
+            pending.parent = parent;
+            pending.prevSibling = prevSibling;
+            return pending;
+        }
+
+        static PendingHierarchy Remove()
+        {
+            PendingHierarchy pending;
+            pending.operation = Operation::Remove;
+            return pending;
+        }
     };
 
     SPARK_COMPONENT_TRAITS(PendingHierarchy,

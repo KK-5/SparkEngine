@@ -20,6 +20,43 @@ namespace Editor
 {
     using namespace Spark;
 
+    namespace
+    {
+        template<typename Func>
+        void ForEachSubtree(WorldContext& context, Entity root, Func&& func)
+        {
+            eastl::vector<Entity> stack;
+            stack.push_back(root);
+            while (!stack.empty())
+            {
+                const Entity current = stack.back();
+                stack.pop_back();
+
+                func(current);
+
+                if (!context.Has<Hierarchy>(current))
+                {
+                    continue;
+                }
+
+                eastl::vector<Entity> children;
+                Entity child = context.Get<Hierarchy>(current).firstChild;
+                while (child != NullEntity)
+                {
+                    children.push_back(child);
+                    child = context.Has<Hierarchy>(child)
+                        ? context.Get<Hierarchy>(child).nextSibling
+                        : NullEntity;
+                }
+
+                for (auto it = children.rbegin(); it != children.rend(); ++it)
+                {
+                    stack.push_back(*it);
+                }
+            }
+        }
+    }
+
     Inspector::EntityNode::EntityNode(Entity entity)
     {
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | 
@@ -128,8 +165,12 @@ namespace Editor
 
         if (ImGui::MenuItem("Create Sub Entity"))
         {
-            Entity subEntity = context.CreateEntity();
-            hierarchy->SetParent(subEntity, entity);
+            const Entity subEntity = context.CreateEntity();
+            context.Add<PendingHierarchy>(subEntity, PendingHierarchy::Place(entity));
+            if (hierarchy)
+            {
+                hierarchy->Flush();
+            }
         }
         ImGui::Spacing();
         if (ImGui::MenuItem("Copy Entity"))
@@ -174,7 +215,7 @@ namespace Editor
             {
                 context.Remove<SelectTag>(ent);
             }
-            hierarchy->PatchEntityHierarchy(entity, [&](Entity ent){
+            ForEachSubtree(context, entity, [&](Entity ent){
                 if (!context.Has<SelectTag>(ent))
                 {
                     context.Add<SelectTag>(ent);
@@ -198,7 +239,7 @@ namespace Editor
         ImGui::Spacing();
         if (ImGui::MenuItem("Delete Hierarchy"))
         {
-            hierarchy->PatchEntityHierarchy(entity, [&](Entity ent){
+            ForEachSubtree(context, entity, [&](Entity ent){
                 if (!context.Has<DeadTag>(ent))
                 {
                     context.Add<DeadTag>(ent);
@@ -225,7 +266,8 @@ namespace Editor
         if (ImGui::Button(" + "))
         {
             Entity entity = context.CreateEntity();
-            Spark::Service<IHierarchy>::Get()->AddEntity(entity);
+            context.Add<PendingHierarchy>(entity, PendingHierarchy::Place(NullEntity));
+            Spark::Service<IHierarchy>::Get()->Flush();
             eastl::string name = "Entity[" + eastl::to_string(uint32_t(entity)) + "]";
             context.AddOrReplace<Name>(entity, name);
         }
@@ -241,7 +283,6 @@ namespace Editor
             return;
         }
 
-        IHierarchy* hierarchy = Spark::Service<IHierarchy>::Get();
         auto& context = *WorldExecuteContext::Current();
 
         ImGui::Begin("Inspector", nullptr, ImGuiWindowFlags_NoTitleBar);
@@ -274,11 +315,10 @@ namespace Editor
                 return context.Get<Name>(ent1).name < context.Get<Name>(ent2).name;
             };
 
-            eastl::vector<Entity> roots = hierarchy->GetRootEntities();
             eastl::stack<eastl::pair<Entity, int32_t>> stack;
             // eastl::stack底层默认用vector，用unique_ptr方式容器扩容时意外析构
             eastl::stack<eastl::unique_ptr<EntityNode>> nodeStack;
-            for (const auto& root: roots)
+            for (Entity root : context.GetView<HierarchyRootTag>())
             {
                 stack.emplace(root, 0);
                 while(!stack.empty())
@@ -293,7 +333,16 @@ namespace Editor
                     nodeStack.emplace(eastl::make_unique<EntityNode>(cur));
                     if (nodeStack.top()->IsOpen())
                     {
-                        eastl::vector<Entity> children = hierarchy->GetChildren(cur);
+                        eastl::vector<Entity> children;
+                        Entity child = context.Get<Hierarchy>(cur).firstChild;
+                        while (child != NullEntity)
+                        {
+                            children.push_back(child);
+                            child = context.Has<Hierarchy>(child)
+                                ? context.Get<Hierarchy>(child).nextSibling
+                                : NullEntity;
+                        }
+
                         for (auto it = children.rbegin(); it != children.rend(); ++it)
                         {
                             stack.emplace(*it, curDepth + 1);

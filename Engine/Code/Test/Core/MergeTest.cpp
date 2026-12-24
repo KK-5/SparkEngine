@@ -10,8 +10,9 @@
 #include <ECS/Merge/ContextMerge.h>
 #include <Service/Service.h>
 #include <Hierarchy/HierarchyComponent.h>
-#include <Hierarchy/IHierarchy.h>
 #include <Hierarchy/HierarchyManager.h>
+#include <Hierarchy/HierarchyUtility.h>
+#include <Hierarchy/IHierarchy.h>
 #include <CoreComponents/Name.h>
 #include <ECS/ComponentRuntime.h>
 #include <Reflection/TypeRegistry.h>
@@ -521,7 +522,8 @@ TEST_F(MergeSceneTest, TheBatchIsLinkedUnderAnExistingParentAfterTheMerge)
     ASSERT_TRUE(hierarchy);
 
     Entity host = world.CreateEntity();
-    hierarchy->AddEntity(host);
+    world.Add<PendingHierarchy>(host, PendingHierarchy::Place(NullEntity));
+    ASSERT_TRUE(hierarchy->Flush());
 
     StagingContext<Entity> staging;
     Entity incoming = staging.CreateEntity();
@@ -535,23 +537,25 @@ TEST_F(MergeSceneTest, TheBatchIsLinkedUnderAnExistingParentAfterTheMerge)
     EXPECT_TRUE(world.Has<HierarchyRootTag>(merged));
 
     // A live entity cannot be named from inside staging, so the boundary edge is made here.
-    hierarchy->SetParent(merged, host);
+    world.AddOrReplace<PendingHierarchy>(merged, PendingHierarchy::Place(host));
+    ASSERT_TRUE(hierarchy->Flush());
 
     EXPECT_EQ(world.Get<Hierarchy>(host).firstChild, merged);
     EXPECT_EQ(world.Get<Hierarchy>(merged).parent, host);
     EXPECT_FALSE(world.Has<HierarchyRootTag>(merged));
 }
 
-TEST_F(MergeSceneTest, AddEntitiesStillBehaves)
+TEST_F(MergeSceneTest, FlushAddsRootEntities)
 {
     auto* hierarchy = Service<IHierarchy>::Get();
     ASSERT_TRUE(hierarchy);
 
     eastl::array<Entity, 3> entities;
     world.CreateEntity(entities.begin(), entities.end());
-    hierarchy->AddEntities(eastl::span<Entity>(entities.data(), entities.size()));
+    world.Add<PendingHierarchy>(entities.begin(), entities.end(), PendingHierarchy::Place(NullEntity));
+    ASSERT_TRUE(hierarchy->Flush());
 
-    EXPECT_EQ(hierarchy->GetEntityCount(), 3u);
+    EXPECT_EQ(world.GetView<Hierarchy>().size(), 3u);
     for (Entity entity : entities)
     {
         EXPECT_TRUE(world.Has<HierarchyRootTag>(entity));
@@ -655,17 +659,14 @@ TEST(MergeTest, ExtractThenMergeRoundTrips)
 
 TEST_F(MergeSceneTest, SetParentBuildsATreeInStaging)
 {
-    auto* hierarchy = Service<IHierarchy>::Get();
-    ASSERT_TRUE(hierarchy);
-
     StagingContext<Entity> staging;
     Entity root = staging.CreateEntity();
     Entity first = staging.CreateEntity();
     Entity second = staging.CreateEntity();
 
     // Nothing watches a staging context, so SetParent has to finish the job itself.
-    hierarchy->SetParent(staging, first, root);
-    hierarchy->SetParent(staging, second, root);
+    ASSERT_TRUE(Spark::SetParent(staging, first, root));
+    ASSERT_TRUE(Spark::SetParent(staging, second, root));
 
     // Prepends, same as the world overload does when no prevSibling is given.
     EXPECT_EQ(staging.Get<Hierarchy>(root).firstChild, second);
@@ -685,21 +686,18 @@ TEST_F(MergeSceneTest, SetParentBuildsATreeInStaging)
     EXPECT_EQ(world.Get<Hierarchy>(first).parent, root);
     EXPECT_TRUE(world.Has<HierarchyRootTag>(root));
     EXPECT_FALSE(world.Has<HierarchyRootTag>(first));
-    EXPECT_EQ(hierarchy->GetEntityCount(), 3u);
+    EXPECT_EQ(world.GetView<Hierarchy>().size(), 3u);
 }
 
 TEST_F(MergeSceneTest, SetParentOnStagingMovesAnExistingChild)
 {
-    auto* hierarchy = Service<IHierarchy>::Get();
-    ASSERT_TRUE(hierarchy);
-
     StagingContext<Entity> staging;
     Entity firstParent = staging.CreateEntity();
     Entity secondParent = staging.CreateEntity();
     Entity child = staging.CreateEntity();
 
-    hierarchy->SetParent(staging, child, firstParent);
-    hierarchy->SetParent(staging, child, secondParent);
+    ASSERT_TRUE(Spark::SetParent(staging, child, firstParent));
+    ASSERT_TRUE(Spark::SetParent(staging, child, secondParent));
 
     EXPECT_EQ(staging.Get<Hierarchy>(child).parent, secondParent);
     EXPECT_EQ(staging.Get<Hierarchy>(secondParent).firstChild, child);
@@ -708,19 +706,16 @@ TEST_F(MergeSceneTest, SetParentOnStagingMovesAnExistingChild)
 
 TEST_F(MergeSceneTest, SetParentOnStagingRejectsAForeignPrevSibling)
 {
-    auto* hierarchy = Service<IHierarchy>::Get();
-    ASSERT_TRUE(hierarchy);
-
     StagingContext<Entity> staging;
     Entity parentA = staging.CreateEntity();
     Entity parentB = staging.CreateEntity();
     Entity childOfB = staging.CreateEntity();
     Entity newcomer = staging.CreateEntity();
 
-    hierarchy->SetParent(staging, childOfB, parentB);
+    ASSERT_TRUE(Spark::SetParent(staging, childOfB, parentB));
 
     // childOfB belongs to parentB, so it cannot be a sibling under parentA.
-    hierarchy->SetParent(staging, newcomer, parentA, childOfB);
+    ASSERT_FALSE(Spark::SetParent(staging, newcomer, parentA, childOfB));
 
     EXPECT_FALSE(staging.Has<Hierarchy>(newcomer));
     EXPECT_EQ(staging.Get<Hierarchy>(parentA).firstChild, NullEntity);
@@ -766,16 +761,13 @@ TEST_F(MergeSceneTest, MergeATreeIntoANonEmptyWorld)
 
 TEST_F(MergeSceneTest, ReparentingKeepsExistingChildrenInStaging)
 {
-    auto* hierarchy = Service<IHierarchy>::Get();
-    ASSERT_TRUE(hierarchy);
-
     StagingContext<Entity> staging;
     Entity root = staging.CreateEntity();
     Entity node = staging.CreateEntity();
     Entity prim = staging.CreateEntity();
 
-    hierarchy->SetParent(staging, prim, node);
-    hierarchy->SetParent(staging, node, root);
+    ASSERT_TRUE(Spark::SetParent(staging, prim, node));
+    ASSERT_TRUE(Spark::SetParent(staging, node, root));
 
     EXPECT_EQ(staging.Get<Hierarchy>(node).firstChild, prim);
     EXPECT_EQ(staging.Get<Hierarchy>(prim).parent, node);
@@ -789,12 +781,14 @@ TEST_F(MergeSceneTest, ReparentingKeepsExistingChildrenInTheWorld)
     Entity root = world.CreateEntity();
     Entity node = world.CreateEntity();
     Entity prim = world.CreateEntity();
-    hierarchy->AddEntity(root);
-    hierarchy->AddEntity(node);
-    hierarchy->AddEntity(prim);
+    world.Add<PendingHierarchy>(root, PendingHierarchy::Place(NullEntity));
+    world.Add<PendingHierarchy>(node, PendingHierarchy::Place(NullEntity));
+    world.Add<PendingHierarchy>(prim, PendingHierarchy::Place(NullEntity));
+    ASSERT_TRUE(hierarchy->Flush());
 
-    hierarchy->SetParent(prim, node);
-    hierarchy->SetParent(node, root);
+    world.AddOrReplace<PendingHierarchy>(node, PendingHierarchy::Place(root));
+    world.AddOrReplace<PendingHierarchy>(prim, PendingHierarchy::Place(node));
+    ASSERT_TRUE(hierarchy->Flush());
 
     EXPECT_EQ(world.Get<Hierarchy>(node).firstChild, prim);
     EXPECT_EQ(world.Get<Hierarchy>(prim).parent, node);
@@ -804,9 +798,6 @@ TEST_F(MergeSceneTest, ReparentingKeepsExistingChildrenInTheWorld)
 // the same two passes -- primitives first, node-to-node links after.
 TEST_F(MergeSceneTest, MergeAModelShapedTree)
 {
-    auto* hierarchy = Service<IHierarchy>::Get();
-    ASSERT_TRUE(hierarchy);
-
     world.CreateEntity();
 
     StagingContext<Entity> staging;
@@ -819,8 +810,8 @@ TEST_F(MergeSceneTest, MergeAModelShapedTree)
     staging.Add<Hierarchy>(rootNode);
     staging.Add<Hierarchy>(childNode);
 
-    hierarchy->SetParent(staging, prim, childNode);
-    hierarchy->SetParent(staging, childNode, rootNode);
+    ASSERT_TRUE(Spark::SetParent(staging, prim, childNode));
+    ASSERT_TRUE(Spark::SetParent(staging, childNode, rootNode));
 
     Merge<MergeMatch::Any, MergeMapping::Remap, Name, Hierarchy>(
         world, eastl::move(staging), MergeRecords::Keep);

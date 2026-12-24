@@ -5,9 +5,8 @@
 #include <ECS/Merge/ContextMerge.h>
 #include <CoreComponents/Name.h>
 #include <Hierarchy/HierarchyComponent.h>
+#include <Hierarchy/HierarchyUtility.h>
 #include <Math/MathUtils.h>
-#include <Hierarchy/IHierarchy.h>
-#include <Service/Service.h>
 
 #include <Transform/Components.h>
 #include <Mesh/Components.h>
@@ -62,8 +61,6 @@ namespace Spark::Spawn
             return staging;
         }
 
-        IHierarchy* hierarchy = Service<IHierarchy>::Get();
-
         auto* matCtx = Material::MaterialExecuteContext::Current();
 
         auto materialFor = [&](uint32_t materialIndex) -> Material::MaterialHandle
@@ -102,11 +99,8 @@ namespace Spark::Spawn
             staging.Add<Transform::TransformComponent>(nodeEntity, transformComp);
             nodeEntities[i] = nodeEntity;
 
-            if (hierarchy)
-            {
-                // The world learns about these entities once, when the batch is merged.
-                staging.Add<Hierarchy>(nodeEntity);
-            }
+            // The world learns about these entities once, when the batch is merged.
+            staging.Add<Hierarchy>(nodeEntity);
 
             if (node->meshIndex < 0)
             {
@@ -139,30 +133,24 @@ namespace Spark::Spawn
                         primEntity, Material::MaterialComponent{ mat });
                 }
 
-                if (hierarchy)
-                {
-                    hierarchy->SetParent(staging, primEntity, nodeEntity);
-                }
+                Spark::SetParent(staging, primEntity, nodeEntity);
             }
         }
 
         // Second pass: wire up node-to-node parent relationships
-        if (hierarchy)
+        for (size_t i = 0; i < nodeCount; ++i)
         {
-            for (size_t i = 0; i < nodeCount; ++i)
+            const Resource::Node* node = modelData->GetNode(i);
+            if (!node || node->parent < 0)
             {
-                const Resource::Node* node = modelData->GetNode(i);
-                if (!node || node->parent < 0)
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                Entity childEntity = nodeEntities[i];
-                Entity parentEntity = nodeEntities[static_cast<size_t>(node->parent)];
-                if (childEntity != NullEntity && parentEntity != NullEntity)
-                {
-                    hierarchy->SetParent(staging, childEntity, parentEntity);
-                }
+            Entity childEntity = nodeEntities[i];
+            Entity parentEntity = nodeEntities[static_cast<size_t>(node->parent)];
+            if (childEntity != NullEntity && parentEntity != NullEntity)
+            {
+                Spark::SetParent(staging, childEntity, parentEntity);
             }
         }
 

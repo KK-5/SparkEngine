@@ -82,8 +82,9 @@ TEST_F(SceneReadTest, AScenePutBackIsTheSameScene)
 
     const Entity root  = world.CreateEntity("Root");
     const Entity child = world.CreateEntity("Child");
-    tree->AddEntity(root);
-    tree->SetParent(child, root);
+    world.Add<PendingHierarchy>(root, PendingHierarchy::Place(NullEntity));
+    world.Add<PendingHierarchy>(child, PendingHierarchy::Place(root));
+    ASSERT_TRUE(tree->Flush());
     world.Add<Material::MaterialComponent>(child, Material::MaterialComponent{red});
     world.Add<SceneTest::Marker>(child);
 
@@ -111,7 +112,8 @@ TEST_F(SceneReadTest, AMaterialThatMovedTakesItsReferencesWithIt)
 
     const Material::MaterialHandle red = CreateMaterial(1);
     const Entity object = world.CreateEntity("Object");
-    tree->AddEntity(object);
+    world.Add<PendingHierarchy>(object, PendingHierarchy::Place(NullEntity));
+    ASSERT_TRUE(tree->Flush());
     world.Add<Material::MaterialComponent>(object, Material::MaterialComponent{red});
 
     const JsonValue file = Write();
@@ -177,7 +179,8 @@ TEST_F(SceneReadTest, ClearingTakesTheSceneAndLeavesTheRest)
     ASSERT_TRUE(tree);
 
     const Entity inScene = world.CreateEntity("InScene");
-    tree->AddEntity(inScene);
+    world.Add<PendingHierarchy>(inScene, PendingHierarchy::Place(NullEntity));
+    ASSERT_TRUE(tree->Flush());
     const Entity icon = world.CreateEntity("Icon");          // never in the graph
 
     const Material::MaterialHandle asset    = CreateMaterial(1);

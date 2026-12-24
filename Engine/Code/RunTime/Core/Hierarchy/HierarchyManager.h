@@ -2,13 +2,11 @@
 
 #include <EASTL/functional.h>
 #include <EASTL/span.h>
-#include <EASTL/unordered_set.h>
-#include <EASTL/set.h>
-#include <EASTL/queue.h>
 
 #include <ECS/ISystem.h>
 #include <ECS/Bus/ComponentEventBus.h>
 #include <ECS/Common.h>
+#include <ECS/ContextStorage.h>
 
 #include "IHierarchy.h"
 #include "HierarchyComponent.h"
@@ -39,23 +37,6 @@ namespace Spark
 
         ///////////////////////////////////////////
         // IHierarchy
-        size_t GetEntityCount() const override;
-        void AddEntity(Entity entity) override;
-        void AddEntities(eastl::span<Entity> entities) override;
-        void RemoveEntity(Entity entity) override;
-        void RemoveEntities(eastl::span<Entity> entities) override;
-        bool Contain(Entity entity) const override;
-        eastl::vector<Entity> GetHierarchyPath(Entity entity) const override;
-        bool IsAncestor(Entity entity, Entity ancestor) const override;
-        Entity GetEntityRoot(Entity entity) const override;
-        eastl::vector<Entity> GetRootEntities() const override;
-        eastl::vector<Entity> GetChildren(Entity entity) const override;
-        size_t GetDepth(Entity entity) const override;
-        eastl::vector<eastl::pair<Entity, unsigned int>> GetEntityTree() const override;
-        void SetParent(Entity entity, Entity parent, Entity prevSibling = NullEntity) override;
-        void SetParent(ContextStorage<Entity>& storage, Entity entity, Entity parent,
-            Entity prevSibling = NullEntity) override;
-        void PatchEntityHierarchy(Entity entity, eastl::function<void(Entity)> func) override;
         bool Flush() override;
         ///////////////////////////////////////////
 

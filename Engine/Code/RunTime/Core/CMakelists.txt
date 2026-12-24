@@ -8,6 +8,7 @@ set(CORE_SOURCES
     Memory/PoolAllocator.cpp
     Memory/TLSFAllocator.cpp
     Hierarchy/HierarchyManager.cpp
+    Hierarchy/HierarchyUtility.cpp
     Reflection/TypeRegistry.cpp
     Serialization/EntityJson.cpp
     Serialization/JsonSerializer.cpp

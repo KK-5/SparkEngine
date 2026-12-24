@@ -6,7 +6,6 @@
 #include <ECS/ExecuteContext.h>
 #include <Math/MathUtils.h>
 #include <Log/ILogSystem.h>
-#include <Hierarchy/IHierarchy.h>
 
 namespace Spark::Transform
 {
@@ -46,13 +45,10 @@ namespace Spark::Transform
             }
         });
 
-        
-        auto* hierarchy = Service<IHierarchy>::Get();
-        ASSERT(hierarchy, "IHierarchy is unregister.");
-
-        auto roots = hierarchy->GetRootEntities();
+        auto rootView = constContext.GetView<HierarchyRootTag>();
         eastl::vector<Entity> stack;
-        for(Entity root: roots)
+        stack.reserve(rootView.size());
+        for (Entity root : rootView)
         {
             stack.push_back(root);
 
