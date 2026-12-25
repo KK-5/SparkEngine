@@ -14,6 +14,7 @@ set(CORE_SOURCES
     Serialization/JsonSerializer.cpp
     Object/Object.cpp
     Math/Interval.cpp
+    VFS/ApplicationPath.cpp
     VFS/MountTable.cpp
     VFS/FileSystemMonitor.cpp
 )

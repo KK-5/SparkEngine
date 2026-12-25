@@ -1,6 +1,7 @@
 
 #include "Engine.h"
 
+#include <VFS/ApplicationPath.h>
 #include <Tick/TickBus.h>
 #include <ECS/WorldContext.h>
 #include <ECS/ExecuteContext.h>
@@ -53,7 +54,8 @@ namespace Spark
 
         m_vfs = CreateSystem<VFSSystem>();
         m_vfs->Init();
-        m_vfs->Mount("engine", "Engine/Asset");
+        // Mount relative to the executable, not the process working directory.
+        m_vfs->Mount("engine", ExecutableRelativePath("Engine/Asset"));
 #ifdef SPARK_NRD_SHADER_DIR
         m_vfs->Mount("nrd", SPARK_NRD_SHADER_DIR, false);
 #endif
@@ -61,7 +63,7 @@ namespace Spark
         // Not alongside the editor's mounts: those land after SetUp returns, by which time
         // AssetManager has already decided whether a cache exists. Unwatched -- every event
         // would be our own cook coming back.
-        m_vfs->Mount(Resource::kCacheMountName, "Cache", false);
+        m_vfs->Mount(Resource::kCacheMountName, ExecutableRelativePath("Cache"), false);
 
         m_entityReaper = CreateSystem<EntityReaper>();
         m_entityReaper->Init();

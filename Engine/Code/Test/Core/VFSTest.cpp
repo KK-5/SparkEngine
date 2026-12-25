@@ -6,6 +6,7 @@
 #include <EASTL/algorithm.h>
 #include <EASTL/sort.h>
 
+#include <VFS/ApplicationPath.h>
 #include <Service/Service.h>
 #include <VFS/FileSystem.h>
 #include <VFS/MountTable.h>
@@ -507,4 +508,11 @@ TEST(VFSSystemTest, RegistersItselfOnConstructionAndForwards)
     }
 
     EXPECT_EQ(Service<FileSystem>::Get(), nullptr);
+}
+
+TEST(ApplicationPathTest, ResolvesEngineAssetsBesideTheExecutable)
+{
+    const eastl::string assets = ExecutableRelativePath("Engine/Asset");
+    ASSERT_FALSE(assets.empty());
+    EXPECT_TRUE(fs::is_directory(fs::path(assets.c_str())));
 }

@@ -45,3 +45,44 @@ add_custom_target(copy_ui_fonts ALL
         "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>"
     COMMENT "Copying UI fonts"
 )
+
+# 拷贝引擎和编辑器资源到程序同目录；运行时按 exe 位置解析，不再依赖工作目录
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+    set(SPARK_COPY_DIRECTORY_MODE copy_directory_if_different)
+else()
+    set(SPARK_COPY_DIRECTORY_MODE copy_directory)
+endif()
+
+add_custom_target(copy_runtime_assets ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/Engine/Asset"
+    COMMAND ${CMAKE_COMMAND} -E ${SPARK_COPY_DIRECTORY_MODE}
+        "${ENGINE_ASSET_DIR}"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/Engine/Asset"
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/Engine/Code/Editor/Asset"
+    COMMAND ${CMAKE_COMMAND} -E ${SPARK_COPY_DIRECTORY_MODE}
+        "${ENGINE_ROOT_DIR}/Code/Editor/Asset"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/Engine/Code/Editor/Asset"
+    COMMENT "Copying runtime assets"
+)
+
+if(TARGET SparkEditor)
+    add_dependencies(SparkEditor copy_runtime_assets)
+endif()
+if(TARGET SparkCoreTest)
+    add_dependencies(SparkCoreTest copy_runtime_assets)
+endif()
+
+# 可选：把 Project 资产也拷到输出目录，供需要自包含编辑器的打包步骤手动调用
+if(EXISTS "${SPARK_ROOT_DIR}/Project/Asset")
+    add_custom_target(copy_project_assets
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/Project/Asset"
+        COMMAND ${CMAKE_COMMAND} -E ${SPARK_COPY_DIRECTORY_MODE}
+            "${SPARK_ROOT_DIR}/Project/Asset"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/Project/Asset"
+        COMMENT "Copying project assets"
+    )
+endif()
+
