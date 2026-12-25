@@ -77,6 +77,8 @@ namespace Editor
         void ProcessPendingRequests();
         bool OpenProjectNow(eastl::string_view projectRoot);
         bool CloseProjectNow();
+        void LoadRecent();
+        void SaveRecent();
         void UpdateRecent(const ProjectInfo& project);
 
         eastl::string m_pendingOpen;

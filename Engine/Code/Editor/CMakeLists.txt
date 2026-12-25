@@ -40,8 +40,8 @@ target_link_libraries(${TARGET_NAME}
 
 if(WIN32)
     # SetWindowSubclass for WindowChrome; COM/shell for the temporary project folder picker
-    # (TODO_EditorFileBrowser.md).
-    target_link_libraries(${TARGET_NAME} PRIVATE comctl32 ole32 uuid)
+    # (TODO_EditorFileBrowser.md) and the per-user settings directory.
+    target_link_libraries(${TARGET_NAME} PRIVATE comctl32 ole32 uuid shell32)
 endif()
 
 target_include_directories(
