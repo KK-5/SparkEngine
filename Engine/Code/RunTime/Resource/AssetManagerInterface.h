@@ -41,6 +41,10 @@ namespace Spark::Resource
 
         virtual void AssetRegistry() = 0;
 
+        //! Clear the registry and rebuild it from the currently mounted directories. Queued
+        //! loads are cancelled and any in-flight load is allowed to finish first.
+        virtual void ResetRegistry() = 0;
+
         //! An asset as a source file at `virtualPath`, loadable before this returns --
         //! registration cannot wait for the file watcher when an editor action needs the
         //! result this frame. Overwriting is normal. Invalid id on failure, reason logged.

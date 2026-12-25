@@ -43,6 +43,12 @@ namespace Spark::Resource
         return out;
     }
 
+    void AssetDataBase::Clear()
+    {
+        std::unique_lock lock(m_mutex);
+        m_assets.clear();
+    }
+
     Ptr<Asset> AssetDataBase::InsertOrGet(const AssetId& id, Ptr<Asset> newAsset)
     {
         std::unique_lock lock(m_mutex);

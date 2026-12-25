@@ -59,6 +59,7 @@ namespace Spark::Resource
         AssetId MakeAssetId(eastl::string_view virtualPath) override;
 
         void AssetRegistry() override;
+        void ResetRegistry() override;
 
         AssetId SaveAsset(const Asset& asset, eastl::string_view virtualPath) override;
 
@@ -110,7 +111,9 @@ namespace Spark::Resource
 
         mutable std::mutex      m_queueMutex;     ///< 保护 pendingQueue
         std::condition_variable m_cv;
+        std::condition_variable m_idleCv;
         bool                    m_shutdown{false};
+        bool                    m_processing{false};
         std::thread             m_processThread;
         eastl::queue<Asset*>    m_pendingQueue;
 

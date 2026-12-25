@@ -75,6 +75,7 @@ namespace
         eastl::vector<Resource::AssetId> GetRegisteredAssetIds() const override { return {}; }
         Resource::AssetType GetSupportAssetType(eastl::string_view) override { return Resource::AssetType::Image; }
         void AssetRegistry() override {}
+        void ResetRegistry() override {}
         Resource::AssetId SaveAsset(const Resource::Asset&, eastl::string_view) override { return {}; }
         eastl::vector<HashString> Request() const override { return {}; }
         HashString GetName() const override { return "TestSceneAssets"_hs; }

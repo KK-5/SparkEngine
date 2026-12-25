@@ -31,6 +31,9 @@ namespace Spark::Resource
         eastl::vector<Ptr<Asset>> Snapshot() const;
 
         // ===== 写（独占锁） =====
+        /// 清空所有注册项；调用方负责先确保没有在途的资产处理。
+        void Clear();
+
         /// 幂等插入：如果 id 已存在，返回现有 Ptr（忽略传入的 newAsset）；
         /// 否则插入并返回 newAsset。
         Ptr<Asset> InsertOrGet(const AssetId& id, Ptr<Asset> newAsset);

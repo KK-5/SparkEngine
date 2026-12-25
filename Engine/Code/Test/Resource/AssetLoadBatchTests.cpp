@@ -73,6 +73,11 @@ namespace
             return nullptr;
         }
 
+        void ResetRegistry() override
+        {
+            m_assets.clear();
+        }
+
         eastl::vector<AssetId> GetRegisteredAssetIds() const override
         {
             eastl::vector<AssetId> ids;

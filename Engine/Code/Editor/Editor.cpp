@@ -1,5 +1,6 @@
 #include "Editor.h"
 
+#include <VFS/ApplicationPath.h>
 #include <Log/ILogSystem.h>
 #include <Reflection/TypeRegistry.h>
 
@@ -38,6 +39,9 @@ namespace Editor
         m_runtimeEngine = eastl::make_unique<Spark::SparkEngine>();
         m_runtimeEngine->SetUp();
 
+        m_projectSystem = Spark::CreateSystem<ProjectSystem>();
+        m_projectSystem->Init();
+
         m_editorUI = Spark::CreateSystem<EditorUI>(m_windowChrome);
         m_editorUI->Init();
 
@@ -51,8 +55,7 @@ namespace Editor
             using namespace Spark;
             auto* fileSystem = Service<FileSystem>::Get();
             ASSERT(fileSystem, "FileSystem is unregistered.");
-            fileSystem->Mount("project", "Project/Asset");
-            fileSystem->Mount("editor", "Engine/Code/Editor/Asset");
+            fileSystem->Mount("editor", Spark::ExecutableRelativePath("Engine/Code/Editor/Asset"));
 
             auto* assetManager = Service<Resource::AssetManager>::Get();
             ASSERT(assetManager, "AssetManager is unregister.");
@@ -69,6 +72,8 @@ namespace Editor
 
     void SparkEditor::Start()
     {
+        // Startup requests are applied before the first frame, outside any UI/render pass.
+        m_projectSystem->ProcessPendingRequests();
         m_runtimeEngine->Run([&]()
         { 
             return m_editorWindow->ShouldClose(); 

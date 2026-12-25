@@ -25,6 +25,7 @@ add_executable(${TARGET_NAME}
     UI/EditorWindow.cpp
     UI/EditorUI.cpp
     Input/EditorInput.cpp
+    Project/ProjectSystem.cpp
     Scene/SceneCommands.cpp
     Editor.cpp
     main.cpp
@@ -38,8 +39,9 @@ target_link_libraries(${TARGET_NAME}
 )
 
 if(WIN32)
-    # SetWindowSubclass, for WindowChrome.
-    target_link_libraries(${TARGET_NAME} PRIVATE comctl32)
+    # SetWindowSubclass for WindowChrome; COM/shell for the temporary project folder picker
+    # (TODO_EditorFileBrowser.md).
+    target_link_libraries(${TARGET_NAME} PRIVATE comctl32 ole32 uuid)
 endif()
 
 target_include_directories(
@@ -49,5 +51,6 @@ target_include_directories(
 set_target_properties(${TARGET_NAME} PROPERTIES
     FOLDER "SparkEditor"
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    VS_DEBUGGER_COMMAND_ARGUMENTS "--project \"${CMAKE_SOURCE_DIR}/Project\""
 )
 

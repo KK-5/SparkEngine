@@ -288,9 +288,16 @@ namespace Spark::Resource
                 }
                 asset = m_pendingQueue.front();
                 m_pendingQueue.pop();
+                m_processing = true;
             }
 
             ProcessAsset(*asset);
+
+            {
+                std::lock_guard lock(m_queueMutex);
+                m_processing = false;
+                m_idleCv.notify_all();
+            }
         }
     }
 
@@ -664,6 +671,35 @@ namespace Spark::Resource
                 });
             }
         }
+    }
+
+    void SparkAssetManager::ResetRegistry()
+    {
+        if (!m_db)
+        {
+            return;
+        }
+
+        {
+            std::unique_lock lock(m_queueMutex);
+            for (;;)
+            {
+                while (!m_pendingQueue.empty())
+                {
+                    Asset* queued = m_pendingQueue.front();
+                    m_pendingQueue.pop();
+                    queued->SetStatus(AssetStatus::NotLoaded);
+                }
+                if (!m_processing)
+                {
+                    break;
+                }
+                m_idleCv.wait(lock, [this] { return !m_processing; });
+            }
+        }
+
+        m_db->Clear();
+        AssetRegistry();
     }
 
     AssetId SparkAssetManager::WriteAssetFile(eastl::string_view virtualPath,

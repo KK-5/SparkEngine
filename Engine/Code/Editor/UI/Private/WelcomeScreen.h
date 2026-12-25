@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
+
 #include <EASTL/string.h>
+#include <EASTL/string_view.h>
 
 #include <imgui.h>
 
@@ -39,6 +42,9 @@ namespace Editor
         void LoadBackground();
 
         void ReadProject();
+        void UpdateProject();
+        void OpenProject();
+        void OpenProjectRoot(eastl::string_view projectRoot);
         void StartPreload();
 
         //! Hands the window over to the editor at its own size.
@@ -62,8 +68,11 @@ namespace Editor
 
         eastl::string m_projectName;
         eastl::string m_projectPath;
+        eastl::string m_projectError;
 
-        bool m_started   = false;
-        bool m_dismissed = false;
+        uint64_t m_projectGeneration = 0;
+        bool     m_opening = false;
+        bool     m_started = false;
+        bool     m_dismissed = false;
     };
 }

@@ -2,7 +2,12 @@
 
 #include <cstdio>
 
+#if defined(_WIN32)
+#include "../../Platform/Windows/ChooseDirectory.h"
+#endif
+
 #include <Log/ILogSystem.h>
+#include <Project/ProjectSystem.h>
 #include <Service/Service.h>
 #include <VFS/FileSystem.h>
 #include <Feature/Window/IWindowSystem.h>
@@ -63,7 +68,6 @@ namespace Editor
         constexpr float kSizeMonoTiny = 10.5f;
 
         constexpr const char* kBackgroundPath = "editor://Welcome/Background.png";
-        constexpr const char* kProjectMount   = "project://";
 
         //! Hardcoded: nothing in the build produces a version yet.
         constexpr const char* kVersion  = "0.4.2-dev";
@@ -125,20 +129,12 @@ namespace Editor
             return nullptr;
         }
 
-        eastl::string LastSegment(const eastl::string& path)
-        {
-            const size_t slash = path.find_last_of("/\\");
-            if (slash == eastl::string::npos)
-            {
-                return path;
-            }
-            return path.substr(slash + 1);
-        }
     }
 
     void WelcomeScreen::Draw()
     {
         Start();
+        UpdateProject();
 
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -190,6 +186,11 @@ namespace Editor
         LoadBackground();
         ReadProject();
         StartPreload();
+
+        if (auto* projects = Service<IProjectSystem>::Get())
+        {
+            m_projectGeneration = projects->GetGeneration();
+        }
     }
 
     Spark::Math::Vector2Int WelcomeScreen::WindowSize()
@@ -249,15 +250,81 @@ namespace Editor
 
     void WelcomeScreen::ReadProject()
     {
-        const auto* fileSystem = Service<FileSystem>::Get();
-        if (!fileSystem)
+        auto* projects = Service<IProjectSystem>::Get();
+        if (projects == nullptr || !projects->HasProject())
+        {
+            m_projectName.clear();
+            m_projectPath.clear();
+            return;
+        }
+
+        const ProjectInfo& project = projects->GetCurrentProject();
+        m_projectName = project.m_name;
+        m_projectPath = project.m_root;
+    }
+
+    void WelcomeScreen::UpdateProject()
+    {
+        auto* projects = Service<IProjectSystem>::Get();
+        if (projects == nullptr)
         {
             return;
         }
 
-        // No project concept yet, so the project IS the mount.
-        m_projectPath = fileSystem->ToPhysical(kProjectMount);
-        m_projectName = LastSegment(m_projectPath);
+        const uint64_t generation = projects->GetGeneration();
+        if (generation != m_projectGeneration)
+        {
+            m_projectGeneration = generation;
+            m_opening = false;
+            m_projectError.clear();
+            ReadProject();
+            StartPreload();
+            return;
+        }
+
+        if (m_opening && !projects->IsRequestPending())
+        {
+            m_opening = false;
+            m_projectError = "Could not open the selected project.";
+        }
+    }
+
+    void WelcomeScreen::OpenProjectRoot(eastl::string_view projectRoot)
+    {
+        if (m_opening)
+        {
+            return;
+        }
+
+        auto* projects = Service<IProjectSystem>::Get();
+        if (projects == nullptr)
+        {
+            m_projectError = "Project system is not available.";
+            return;
+        }
+
+        m_opening = true;
+        m_projectError.clear();
+        projects->RequestOpenProject(projectRoot);
+    }
+
+    void WelcomeScreen::OpenProject()
+    {
+        if (m_opening)
+        {
+            return;
+        }
+
+#if defined(_WIN32)
+        eastl::string projectRoot;
+        if (!ChooseDirectory(projectRoot))
+        {
+            return;
+        }
+        OpenProjectRoot(projectRoot);
+#else
+        m_projectError = "The project folder picker is not available on this platform.";
+#endif
     }
 
     void WelcomeScreen::StartPreload()
@@ -336,6 +403,13 @@ namespace Editor
             Text(draw, ImVec2(left, y), Theme::kTextDimmer, m_projectPath.c_str());
             y += ImGui::GetTextLineHeight();
         }
+        if (!m_projectError.empty())
+        {
+            Theme::ScopedFont font(Theme::Face::UI, kSizeRecent);
+            y += Theme::Px(6.f);
+            Text(draw, ImVec2(left, y), Theme::kError, m_projectError.c_str());
+            y += ImGui::GetTextLineHeight();
+        }
         y += Theme::Px(34.f);
 
         {
@@ -344,8 +418,43 @@ namespace Editor
             y += ImGui::GetTextLineHeight() + Theme::Px(11.f);
         }
         {
-            Theme::ScopedFont font(Theme::Face::UI, kSizeRecent);
-            Text(draw, ImVec2(left, y), Theme::kTextFaint, "No recent projects");
+            auto* projects = Service<IProjectSystem>::Get();
+            if (projects != nullptr && !projects->GetRecentProjects().empty())
+            {
+                const eastl::vector<ProjectInfo>& recent = projects->GetRecentProjects();
+                const size_t count = recent.size() > 5 ? 5 : recent.size();
+                Theme::ScopedFont font(Theme::Face::UI, kSizeRecent);
+                for (size_t i = 0; i < count; ++i)
+                {
+                    const ProjectInfo& project = recent[i];
+                    ImGui::PushID(static_cast<int>(i));
+                    ImGui::SetCursorScreenPos(ImVec2(left, y));
+
+                    ImGui::PushStyleColor(ImGuiCol_Header, Theme::kMenuHov);
+                    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, Theme::kMenuHov);
+                    ImGui::PushStyleColor(ImGuiCol_HeaderActive, Theme::kSelection);
+                    ImGui::PushStyleColor(ImGuiCol_Text, Theme::kTextItem);
+                    if (ImGui::Selectable(project.m_name.c_str(), false, 0,
+                            ImVec2(right - left, ImGui::GetTextLineHeight())))
+                    {
+                        OpenProjectRoot(project.m_root);
+                    }
+                    ImGui::PopStyleColor(4);
+
+                    if (ImGui::IsItemHovered())
+                    {
+                        ImGui::SetTooltip("%s", project.m_root.c_str());
+                    }
+                    ImGui::PopID();
+
+                    y += ImGui::GetItemRectSize().y + Theme::Px(4.f);
+                }
+            }
+            else
+            {
+                Theme::ScopedFont font(Theme::Face::UI, kSizeRecent);
+                Text(draw, ImVec2(left, y), Theme::kTextFaint, "No recent projects");
+            }
         }
 
         DrawPreload(ImVec2(left, origin.y + size.y - kPadBottom), right - left);
@@ -462,26 +571,50 @@ namespace Editor
         const float buttonY = origin.y + (kActionRowH - ImGui::GetFrameHeight()) * 0.5f;
         float       x       = origin.x;
 
+        const bool hasProject = !m_projectPath.empty() && !m_projectName.empty();
         {
             Theme::ScopedFont font(Theme::Face::Bold, Theme::kSizeTitle);
-            const char*  label = complete ? "Enter Editor" : "Preparing\xe2\x80\xa6";
+            const char* label = "Preparing\xe2\x80\xa6";
+            bool enabled = false;
+            if (m_opening)
+            {
+                label = "Opening\xe2\x80\xa6";
+            }
+            else if (!hasProject)
+            {
+                label = "Open Project\xe2\x80\xa6";
+                enabled = true;
+            }
+            else if (complete)
+            {
+                label = "Enter Editor";
+                enabled = true;
+            }
+
             const ImVec2 area(ImGui::CalcTextSize(label).x + Theme::Px(40.f), 0.f);
 
-            ImGui::PushStyleColor(ImGuiCol_Button, complete ? Theme::kAccent : Theme::kButton);
+            ImGui::PushStyleColor(ImGuiCol_Button, enabled ? Theme::kAccent : Theme::kButton);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                                  complete ? Theme::kAccentHov : Theme::kButton);
+                                  enabled ? Theme::kAccentHov : Theme::kButton);
             ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                                  complete ? Theme::kAccent : Theme::kButton);
+                                  enabled ? Theme::kAccent : Theme::kButton);
             ImGui::PushStyleColor(ImGuiCol_Text,
-                                  complete ? Theme::kOnAccent : Theme::kTextFaint);
+                                  enabled ? Theme::kOnAccent : Theme::kTextFaint);
             ImGui::PushStyleColor(ImGuiCol_Border,
-                                  complete ? IM_COL32(0, 0, 0, 0) : Theme::kFrameBorder);
+                                  enabled ? IM_COL32(0, 0, 0, 0) : Theme::kFrameBorder);
 
             ImGui::SetCursorScreenPos(ImVec2(x, buttonY));
-            ImGui::BeginDisabled(!complete);
+            ImGui::BeginDisabled(!enabled);
             if (ImGui::Button(label, area))
             {
-                Dismiss();
+                if (hasProject)
+                {
+                    Dismiss();
+                }
+                else
+                {
+                    OpenProject();
+                }
             }
             ImGui::EndDisabled();
             x += ImGui::GetItemRectSize().x + Theme::Px(10.f);
@@ -490,7 +623,6 @@ namespace Editor
         }
 
         {
-            // Placeholder: needs a project concept first.
             Theme::ScopedFont font(Theme::Face::UI, Theme::kSizeTitle);
             ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(0, 0, 0, 0));
@@ -498,9 +630,13 @@ namespace Editor
             ImGui::PushStyleColor(ImGuiCol_Text, Theme::kTextDim);
             ImGui::PushStyleColor(ImGuiCol_Border, Theme::kFrameBorder);
 
+            const bool canOpenAnother = hasProject && !m_opening;
             ImGui::SetCursorScreenPos(ImVec2(x, buttonY));
-            ImGui::BeginDisabled(true);
-            ImGui::Button("Open Another Project\xe2\x80\xa6");
+            ImGui::BeginDisabled(!canOpenAnother);
+            if (ImGui::Button("Open Another Project\xe2\x80\xa6"))
+            {
+                OpenProject();
+            }
             ImGui::EndDisabled();
 
             ImGui::PopStyleColor(5);
@@ -521,6 +657,7 @@ namespace Editor
             ImGui::SetCursorScreenPos(
                 ImVec2(origin.x + width - labelWidth - ImGui::GetStyle().FramePadding.x * 2.f,
                        buttonY));
+            ImGui::BeginDisabled(m_opening);
             if (ImGui::Button("Rescan"))
             {
                 if (auto* assetManager = Service<Resource::AssetManager>::Get())
@@ -530,6 +667,7 @@ namespace Editor
                 // Contents are fixed at construction, so a rescan is a new batch.
                 StartPreload();
             }
+            ImGui::EndDisabled();
 
             ImGui::PopStyleColor(5);
         }
